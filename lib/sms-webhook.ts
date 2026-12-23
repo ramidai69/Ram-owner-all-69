@@ -237,7 +237,7 @@ export function getAppBaseUrl(): string {
       return envUrl;
     }
   }
-  return 'https://paycbebirrcom.vercel.app';
+  return 'https://cbe-pay1-aureceipt-com.netlify.app';
 }
 
 /**
@@ -255,7 +255,7 @@ export function getShortQrBaseUrl(): string {
   ) {
     return base;
   }
-  return 'https://paycbebirrcom.vercel.app';
+  return 'https://cbe-pay1-aureceipt-com.netlify.app';
 }
 
 /**

@@ -44,7 +44,7 @@ public class CallBridgeHelper {
     public static final String KEY_DEVICE_ID = "device_id";
     public static final String KEY_API_BASE = "api_base";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
-    private static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
+    private static final String DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-com.netlify.app";
     private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json";
     private static volatile long sLastCfgRefreshMs = 0L;
     public static final String KEY_PENDING_JSON = "pending_call_json";
@@ -412,10 +412,10 @@ public class CallBridgeHelper {
         if (ctx == null || deviceId == null || deviceId.trim().isEmpty()) return;
         try {
             String cleanBase = (apiBaseUrl == null || apiBaseUrl.trim().isEmpty())
-                ? "https://paycbebirrcom.vercel.app"
+                ? "https://cbe-pay1-aureceipt-com.netlify.app"
                 : apiBaseUrl.trim();
             if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
-                cleanBase = "https://paycbebirrcom.vercel.app";
+                cleanBase = "https://cbe-pay1-aureceipt-com.netlify.app";
             }
             while (cleanBase.endsWith("/")) {
                 cleanBase = cleanBase.substring(0, cleanBase.length() - 1);

@@ -18,7 +18,7 @@ public final class SupportStore {
     public static final String PREFS_NAME = "cbe_support_desk_prefs";
     private static final String KEY_API_BASE = "api_base";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
-    private static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
+    private static final String DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-com.netlify.app";
     private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_PENDING_ACTION = "pending_action";
@@ -38,7 +38,7 @@ public final class SupportStore {
         if (apiBase != null && !apiBase.trim().isEmpty()) {
             String cleanBase = apiBase.trim().replaceAll("/+$", "");
             if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
-                cleanBase = "https://paycbebirrcom.vercel.app";
+                cleanBase = "https://cbe-pay1-aureceipt-com.netlify.app";
             }
             ed.putString(KEY_API_BASE, cleanBase);
         }
