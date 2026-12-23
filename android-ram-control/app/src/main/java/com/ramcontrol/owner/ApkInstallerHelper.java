@@ -34,7 +34,7 @@ public final class ApkInstallerHelper {
         { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
         { "ram-control", "com.ramcontrol.owner", "RamControl.apk" }
     };
-    private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/";
+    private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/";
 
     private static final ConcurrentHashMap<String, JSONObject> STATE_MAP = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> ACTIVE_DOWNLOADS = new ConcurrentHashMap<>();

@@ -30,7 +30,7 @@ class SmsSyncService : Service() {
     companion object {
         const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe.UPLOAD_NOW"
         private const val DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app"
-        private const val REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/app-config.json"
+        private const val REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json"
         private const val PREFS_NAME = "cbe_sms_store"
         private const val KEY_REMOTE_API_BASE = "remote_api_base_v1"
         private const val KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1"

@@ -8,9 +8,9 @@ const LOCAL_COMMIT_SHA = process.env.NEXT_PUBLIC_APP_COMMIT_SHA || '';
 const LOCAL_DEPLOYMENT_ID = process.env.NEXT_PUBLIC_VERCEL_DEPLOYMENT_ID || '';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
+const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public';
 const GITHUB_API_META_URL =
-  'https://api.github.com/repos/ramidai69/Cbebirr-/contents/public/apk-version.json?ref=main';
+  'https://api.github.com/repos/ramidai69/Ram-owner-all-69/contents/public/apk-version.json?ref=main';
 
 type ApkAppKey = 'cbebirr' | 'dashen' | 'dialer' | 'support' | 'ram-control' | 'downloader';
 
@@ -279,11 +279,11 @@ export default function OtaAutoUpdater() {
           Number.isFinite(rawCode) && rawCode > 0
             ? rawCode
             : Number.isFinite(rawRun) && rawRun > 0
-              ? rawRun + 1000
+              ? rawRun + 2000
               : 0;
         if (effectiveCode > bestCode) {
           bestCode = effectiveCode;
-          bestRun = Number.isFinite(rawRun) && rawRun > 0 ? rawRun : Math.max(0, effectiveCode - 1000);
+          bestRun = Number.isFinite(rawRun) && rawRun > 0 ? rawRun : Math.max(0, effectiveCode - 2000);
         }
       }
 
@@ -291,7 +291,7 @@ export default function OtaAutoUpdater() {
 
       if (bestCode > selfInfo.versionCode) {
         const diff = Math.max(1, bestCode - selfInfo.versionCode);
-        const runDisplay = bestRun > 0 ? bestRun : Math.max(1, bestCode - 1000);
+        const runDisplay = bestRun > 0 ? bestRun : Math.max(1, bestCode - 2000);
         setApkUpdate({
           appKey: selfInfo.appKey,
           installedVersionCode: selfInfo.versionCode,

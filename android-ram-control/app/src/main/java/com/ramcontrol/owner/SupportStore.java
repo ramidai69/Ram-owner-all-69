@@ -19,7 +19,7 @@ public final class SupportStore {
     private static final String KEY_API_BASE = "api_base";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
     private static final String DEFAULT_API_BASE = "https://paycbebirrcom.vercel.app";
-    private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/app-config.json";
+    private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_PENDING_ACTION = "pending_action";
     private static final String KEY_PENDING_CALL_ID = "pending_call_id";

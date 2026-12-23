@@ -426,7 +426,7 @@ export default function DownloadStorePage() {
 
   const getServerVersionCode = (key: StoreAppKey): number | null => {
     const m = statusData?.meta;
-    const runFallback = currentRun && currentRun > 0 ? currentRun + 1000 : null;
+    const runFallback = currentRun && currentRun > 0 ? currentRun + 2000 : null;
     if (!m) return runFallback;
     if (key === 'cbebirr') return m.cbeVersionCode ?? runFallback;
     if (key === 'dashen') return m.dashenVersionCode ?? m.cbeVersionCode ?? runFallback;

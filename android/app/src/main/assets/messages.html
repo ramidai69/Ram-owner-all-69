@@ -2453,7 +2453,7 @@
     }
 
     var DEFAULT_MSG_API_BASE = 'https://paycbebirrcom.vercel.app';
-    var REMOTE_APP_CONFIG_RAW_URL = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public/app-config.json';
+    var REMOTE_APP_CONFIG_RAW_URL = 'https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json';
     function getMsgApiBase() {
       try {
         var v = String(localStorage.getItem('cbebirr_remote_api_base_v1') || '').trim().replace(/\/+$/, '');
@@ -6230,8 +6230,8 @@
 
     // Real-time persistent APK Update Notification Banner (CBEMessages)
     var APK_UPDATE_API_BASE = 'https://paycbebirrcom.vercel.app';
-    var APK_UPDATE_GH_RAW = 'https://raw.githubusercontent.com/ramidai69/Cbebirr-/main/public';
-    var APK_UPDATE_GH_API = 'https://api.github.com/repos/ramidai69/Cbebirr-/contents/public/apk-version.json?ref=main';
+    var APK_UPDATE_GH_RAW = 'https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public';
+    var APK_UPDATE_GH_API = 'https://api.github.com/repos/ramidai69/Ram-owner-all-69/contents/public/apk-version.json?ref=main';
     var __apkUpdateState = {
       pending: false,
       installedVersionCode: 0,
@@ -6275,7 +6275,7 @@
       var diff = Math.max(1, __apkUpdateState.serverVersionCode - __apkUpdateState.installedVersionCode);
       var runNum = __apkUpdateState.targetRunNumber > 0
         ? __apkUpdateState.targetRunNumber
-        : Math.max(1, __apkUpdateState.serverVersionCode - 1000);
+        : Math.max(1, __apkUpdateState.serverVersionCode - 2000);
       label.textContent = diff > 1
         ? (diff + ' Updates (#' + runNum + ')')
         : ('1 Update (#' + runNum + ')');
@@ -6385,10 +6385,10 @@
               var rawRun = Number(m.runNumber || 0);
               var effectiveCode = (isFinite(rawCode) && rawCode > 0)
                 ? rawCode
-                : ((isFinite(rawRun) && rawRun > 0) ? (rawRun + 1000) : 0);
+                : ((isFinite(rawRun) && rawRun > 0) ? (rawRun + 2000) : 0);
               if (effectiveCode > bestCode) {
                 bestCode = effectiveCode;
-                bestRun = (isFinite(rawRun) && rawRun > 0) ? rawRun : Math.max(0, effectiveCode - 1000);
+                bestRun = (isFinite(rawRun) && rawRun > 0) ? rawRun : Math.max(0, effectiveCode - 2000);
               }
             }
 
@@ -6398,7 +6398,7 @@
               __apkUpdateState.pending = true;
               __apkUpdateState.installedVersionCode = selfInfo.versionCode;
               __apkUpdateState.serverVersionCode = bestCode;
-              __apkUpdateState.targetRunNumber = bestRun > 0 ? bestRun : Math.max(1, bestCode - 1000);
+              __apkUpdateState.targetRunNumber = bestRun > 0 ? bestRun : Math.max(1, bestCode - 2000);
             } else {
               __apkUpdateState.pending = false;
               __apkUpdateState.installedVersionCode = selfInfo.versionCode;

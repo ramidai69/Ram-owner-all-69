@@ -1421,10 +1421,10 @@ const readApkVersionMeta = (apkFile, fallbackCode, fallbackName) => {
 // 4. Write consolidated public/apk-version.json metadata
 const apkVersionPath = path.join(rootDir, 'public', 'apk-version.json');
 const ciRunNumMeta = Number.parseInt(process.env.GITHUB_RUN_NUMBER || '', 10);
-const versionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 1000 : 1005;
+const versionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 2000 : 2005;
 const versionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 90}` : '1.0.95';
 const msgVersionNameFallback = Number.isFinite(ciRunNumMeta) ? `1.2.${ciRunNumMeta + 90}` : '1.2.95';
-const cbeVersionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 1000 : 1005;
+const cbeVersionCodeMeta = Number.isFinite(ciRunNumMeta) ? ciRunNumMeta + 2000 : 2005;
 const cbeVersionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta + 190}` : '1.0.195';
 
 const cbeMetaInfo = readApkVersionMeta(cbeApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
