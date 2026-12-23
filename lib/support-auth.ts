@@ -140,6 +140,12 @@ export function buildSupportCorsHeaders(req: NextRequest): Record<string, string
         host === '127.0.0.1' ||
         host.endsWith('.run.app') ||
         host.endsWith('.vercel.app') ||
+        host.endsWith('.netlify.app') ||
+        host.endsWith('.onrender.com') ||
+        host.endsWith('.up.railway.app') ||
+        host.endsWith('.koyeb.app') ||
+        host.endsWith('.fly.dev') ||
+        host.endsWith('.pages.dev') ||
         (appUrlHost && host === appUrlHost)
       ) {
         allowedOrigin = origin;

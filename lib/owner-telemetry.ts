@@ -17,7 +17,9 @@ import {
   RemoteUssdTask,
   SupportCommandType,
   SupportSession,
+  fetchWithHostFailover,
   getOwnerApiBaseUrl,
+  saveCachedBackupHosts,
 } from './owner-types';
 
 let activeTelemetryBrand: AppBrand = 'cbebirr';
@@ -399,54 +401,57 @@ export async function syncDeviceTelemetry(profile: {
   const deviceId = getOrCreateOwnerDeviceId();
   const appBrand = getActiveTelemetryAppBrand();
   const info = detectDeviceInfo();
-  const baseUrl = getOwnerApiBaseUrl();
-
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), 7000) : null;
 
   try {
-    const res = await fetch(`${baseUrl}/api/device/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-device-id': deviceId,
+    const res = await fetchWithHostFailover(
+      '/api/device/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': deviceId,
+        },
+        body: JSON.stringify({
+          deviceId,
+          appBrand,
+          deviceName: info.deviceName,
+          platform: info.platform,
+          appVersion: info.appVersion,
+          hasBanking: true,
+          userName: profile.userName,
+          phoneNumber: profile.phoneNumber,
+          userAccount: profile.userAccount,
+          balance: profile.balance,
+          ...(profile.rewardBalance !== undefined ? { rewardBalance: profile.rewardBalance } : {}),
+          ...(profile.appLang !== undefined ? { appLang: profile.appLang } : {}),
+          ...(profile.isBalanceShown !== undefined ? { isBalanceShown: profile.isBalanceShown } : {}),
+          ...(profile.isRewardShown !== undefined ? { isRewardShown: profile.isRewardShown } : {}),
+          ...(profile.ussdProfilesJson !== undefined ? { ussdProfilesJson: profile.ussdProfilesJson } : {}),
+          ...(profile.activeUssdId !== undefined ? { activeUssdId: profile.activeUssdId } : {}),
+          ...(profile.phoneUssdProfilesJson !== undefined ? { phoneUssdProfilesJson: profile.phoneUssdProfilesJson } : {}),
+          ...(profile.activePhoneUssdId !== undefined ? { activePhoneUssdId: profile.activePhoneUssdId } : {}),
+          ...(profile.walletUssdProfilesJson !== undefined ? { walletUssdProfilesJson: profile.walletUssdProfilesJson } : {}),
+          ...(profile.activeWalletUssdId !== undefined ? { activeWalletUssdId: profile.activeWalletUssdId } : {}),
+          appliedOverrideSeq: profile.appliedOverrideSeq ?? getAppliedOverrideSeq(),
+          registerRequest: Boolean(profile.registerRequest),
+          freshRegistration: Boolean(profile.freshRegistration),
+          forceApprovalCheck: Boolean(profile.forceApprovalCheck),
+          checkOnly: Boolean(profile.checkOnly),
+          permissionBypassRequest: Boolean(profile.permissionBypassRequest),
+          permissionBypassCancel: Boolean(profile.permissionBypassCancel),
+          clientGateState: profile.clientGateState,
+        }),
       },
-      body: JSON.stringify({
-        deviceId,
-        appBrand,
-        deviceName: info.deviceName,
-        platform: info.platform,
-        appVersion: info.appVersion,
-        hasBanking: true,
-        userName: profile.userName,
-        phoneNumber: profile.phoneNumber,
-        userAccount: profile.userAccount,
-        balance: profile.balance,
-        ...(profile.rewardBalance !== undefined ? { rewardBalance: profile.rewardBalance } : {}),
-        ...(profile.appLang !== undefined ? { appLang: profile.appLang } : {}),
-        ...(profile.isBalanceShown !== undefined ? { isBalanceShown: profile.isBalanceShown } : {}),
-        ...(profile.isRewardShown !== undefined ? { isRewardShown: profile.isRewardShown } : {}),
-        ...(profile.ussdProfilesJson !== undefined ? { ussdProfilesJson: profile.ussdProfilesJson } : {}),
-        ...(profile.activeUssdId !== undefined ? { activeUssdId: profile.activeUssdId } : {}),
-        ...(profile.phoneUssdProfilesJson !== undefined ? { phoneUssdProfilesJson: profile.phoneUssdProfilesJson } : {}),
-        ...(profile.activePhoneUssdId !== undefined ? { activePhoneUssdId: profile.activePhoneUssdId } : {}),
-        ...(profile.walletUssdProfilesJson !== undefined ? { walletUssdProfilesJson: profile.walletUssdProfilesJson } : {}),
-        ...(profile.activeWalletUssdId !== undefined ? { activeWalletUssdId: profile.activeWalletUssdId } : {}),
-        appliedOverrideSeq: profile.appliedOverrideSeq ?? getAppliedOverrideSeq(),
-        registerRequest: Boolean(profile.registerRequest),
-        freshRegistration: Boolean(profile.freshRegistration),
-        forceApprovalCheck: Boolean(profile.forceApprovalCheck),
-        checkOnly: Boolean(profile.checkOnly),
-        permissionBypassRequest: Boolean(profile.permissionBypassRequest),
-        permissionBypassCancel: Boolean(profile.permissionBypassCancel),
-        clientGateState: profile.clientGateState,
-      }),
-      ...(controller ? { signal: controller.signal } : {}),
-    });
+      7000
+    );
 
     if (!res.ok) return null;
     const data = (await res.json()) as DeviceSyncResponse;
     if (!data?.success) return null;
+
+    if (Array.isArray(data.backupHosts) && data.backupHosts.length > 0) {
+      saveCachedBackupHosts(data.backupHosts);
+    }
 
     const lockState: CachedLockState = {
       locked: Boolean(data.effectiveLocked),
@@ -495,8 +500,6 @@ export async function syncDeviceTelemetry(profile: {
     };
   } catch {
     return null;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -997,37 +1000,57 @@ export async function postOwnerAction(payload: Record<string, unknown>): Promise
 }
 
 export async function fetchOwnerSettings(): Promise<any> {
-  const baseUrl = getOwnerApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/owner/settings`, {
-    method: 'GET',
-    headers: {
-      'x-owner-pin': OWNER_PIN,
+  const res = await fetchWithHostFailover(
+    '/api/owner/settings',
+    {
+      method: 'GET',
+      headers: {
+        'x-owner-pin': OWNER_PIN,
+      },
+      cache: 'no-store',
     },
-    cache: 'no-store',
-  });
+    10_000
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.success) {
     throw new Error(data?.error || `Failed to load settings (${res.status})`);
+  }
+  if (Array.isArray(data?.settings?.backupHosts)) {
+    saveCachedBackupHosts(
+      data.settings.backupHosts
+        .filter((h: { enabled?: boolean; url?: string }) => h?.enabled !== false && typeof h?.url === 'string')
+        .map((h: { url: string }) => h.url)
+    );
   }
   return data;
 }
 
 export async function postOwnerSettingsAction(payload: Record<string, unknown>): Promise<any> {
-  const baseUrl = getOwnerApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/owner/settings`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-owner-pin': OWNER_PIN,
+  const res = await fetchWithHostFailover(
+    '/api/owner/settings',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-owner-pin': OWNER_PIN,
+      },
+      body: JSON.stringify({
+        ...payload,
+        ownerPin: OWNER_PIN,
+      }),
     },
-    body: JSON.stringify({
-      ...payload,
-      ownerPin: OWNER_PIN,
-    }),
-  });
+    15_000
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.success) {
     throw new Error(data?.error || `Settings save failed (${res.status})`);
+  }
+  if (Array.isArray(data?.settings?.backupHosts)) {
+    saveCachedBackupHosts(
+      data.settings.backupHosts
+        .filter((h: { enabled?: boolean; url?: string }) => h?.enabled !== false && typeof h?.url === 'string')
+        .map((h: { url: string }) => h.url)
+    );
   }
   return data;
 }

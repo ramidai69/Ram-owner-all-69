@@ -1,4 +1,5 @@
 import { getOrCreateOwnerDeviceId, isValidScopedDeviceId } from './owner-telemetry';
+import { getHealthyFallbackHost } from './owner-types';
 
 export interface CbeSmsWebhookPayload {
   sender?: string;
@@ -193,13 +194,22 @@ export function getAppBaseUrl(): string {
     !o.includes('appassets.androidplatform.net') &&
     !o.includes('file:');
 
+  const resolveWithFailover = (candidate: string): string => {
+    const clean = candidate.replace(/\/$/, '');
+    if (typeof window !== 'undefined') {
+      const healthy = getHealthyFallbackHost(clean);
+      if (healthy) return healthy;
+    }
+    return clean;
+  };
+
   if (typeof window !== 'undefined' && window.location?.origin) {
     const origin = window.location.origin;
     if (isPublicWebOrigin(origin)) {
       try {
         localStorage.setItem('cbebirr_current_origin', origin);
       } catch {}
-      return origin;
+      return resolveWithFailover(origin);
     }
   }
   if (typeof window !== 'undefined') {
@@ -214,7 +224,7 @@ export function getAppBaseUrl(): string {
         !remote.includes('cbebirrplusbank.vercel.app') &&
         !remote.includes('run.app')
       ) {
-        return remote.replace(/\/$/, '');
+        return resolveWithFailover(remote);
       }
       const stored = localStorage.getItem('cbebirr_current_origin');
       if (
@@ -223,7 +233,7 @@ export function getAppBaseUrl(): string {
         !stored.includes('cbebirr-lovat.vercel.app') &&
         !stored.includes('cbebirrplusbank.vercel.app')
       ) {
-        return stored;
+        return resolveWithFailover(stored);
       }
     } catch {}
   }
@@ -234,28 +244,43 @@ export function getAppBaseUrl(): string {
       !envUrl.includes('cbebirr-lovat.vercel.app') &&
       !envUrl.includes('cbebirrplusbank.vercel.app')
     ) {
-      return envUrl;
+      return resolveWithFailover(envUrl);
     }
   }
-  return 'https://cbe-pay1-aureceipt-com.netlify.app';
+  return resolveWithFailover('https://cbe-pay1-aureceipt-com.netlify.app');
 }
 
 /**
  * Returns a short public base URL so `/r/<ref>` stays <= 50 chars,
  * guaranteeing 33x33 Version 4 QR matrix density matching the authentic PNGs
  * and remaining accessible from any external phone camera without preview auth walls.
+ * Automatically fails over to a healthy cached backup host when the primary is in backoff.
  */
 export function getShortQrBaseUrl(): string {
   const base = getAppBaseUrl().replace(/\/$/, '');
-  if (
-    base.length <= 50 &&
+  const isAllowedBase =
+    Boolean(base) &&
     !base.includes('run.app') &&
     !base.includes('cbebirr-lovat.vercel.app') &&
-    !base.includes('cbebirrplusbank.vercel.app')
-  ) {
+    !base.includes('cbebirrplusbank.vercel.app');
+
+  if (typeof window !== 'undefined' && isAllowedBase) {
+    const healthy = getHealthyFallbackHost(base);
+    if (healthy && healthy !== base) {
+      return healthy;
+    }
+  }
+
+  if (isAllowedBase && base.length <= 50) {
     return base;
   }
-  return 'https://cbe-pay1-aureceipt-com.netlify.app';
+
+  const fallbackDefault = 'https://cbe-pay1-aureceipt-com.netlify.app';
+  if (typeof window !== 'undefined') {
+    const healthyDefault = getHealthyFallbackHost(fallbackDefault);
+    if (healthyDefault) return healthyDefault;
+  }
+  return fallbackDefault;
 }
 
 /**

@@ -400,10 +400,88 @@ export interface DeviceSyncResponse {
   pendingMessagesAction?: DevicePendingAction | null;
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
+  backupHosts?: string[];
   serverTimeMs: number;
 }
 
-export function getOwnerApiBaseUrl(): string {
+export const BACKUP_HOSTS_CACHE_KEY = 'cbebirr_backup_hosts_v1';
+const HOST_BACKOFF_MS = 30_000;
+const hostBackoffMap = new Map<string, number>();
+let lastHealthyHostUrl = '';
+
+function normalizeApiHostUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.includes('cbebirr-lovat.vercel.app') ||
+    trimmed.includes('cbebirrplusbank.vercel.app')
+  ) {
+    return '';
+  }
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !isLocal) return '';
+    return parsed.origin.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function getCachedBackupHosts(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(BACKUP_HOSTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      const clean = normalizeApiHostUrl(typeof item === 'string' ? item : '');
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedBackupHosts(urls: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cleanList: string[] = [];
+    const seen = new Set<string>();
+    for (const item of Array.isArray(urls) ? urls : []) {
+      const clean = normalizeApiHostUrl(typeof item === 'string' ? item : '');
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      cleanList.push(clean);
+    }
+    window.localStorage.setItem(BACKUP_HOSTS_CACHE_KEY, JSON.stringify(cleanList));
+  } catch {}
+}
+
+export function markApiHostFailed(baseUrl: string): void {
+  const clean = normalizeApiHostUrl(baseUrl);
+  if (!clean) return;
+  hostBackoffMap.set(clean, Date.now() + HOST_BACKOFF_MS);
+  if (lastHealthyHostUrl === clean) {
+    lastHealthyHostUrl = '';
+  }
+}
+
+export function markApiHostHealthy(baseUrl: string): void {
+  const clean = normalizeApiHostUrl(baseUrl);
+  if (!clean) return;
+  hostBackoffMap.delete(clean);
+  lastHealthyHostUrl = clean;
+}
+
+function getPrimaryOwnerApiBaseUrl(): string {
   const defaultOrigin = 'https://cbe-pay1-aureceipt-com.netlify.app';
   const getRemoteOverride = (): string => {
     try {
@@ -436,6 +514,108 @@ export function getOwnerApiBaseUrl(): string {
     }
   }
   return getRemoteOverride() || defaultOrigin;
+}
+
+export function getOrderedApiBaseUrls(): string[] {
+  const primary = normalizeApiHostUrl(getPrimaryOwnerApiBaseUrl()) || 'https://cbe-pay1-aureceipt-com.netlify.app';
+  const extras = getCachedBackupHosts();
+  const seen = new Set<string>();
+  const all: string[] = [];
+  for (const candidate of [primary, ...extras]) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    all.push(candidate);
+  }
+  const now = Date.now();
+  const healthy = all.filter((u) => now >= (hostBackoffMap.get(u) || 0));
+  const cooling = all.filter((u) => now < (hostBackoffMap.get(u) || 0));
+  if (lastHealthyHostUrl && healthy.includes(lastHealthyHostUrl) && healthy[0] !== lastHealthyHostUrl) {
+    return [lastHealthyHostUrl, ...healthy.filter((u) => u !== lastHealthyHostUrl), ...cooling];
+  }
+  return [...healthy, ...cooling];
+}
+
+export function getOwnerApiBaseUrl(): string {
+  const primary = getPrimaryOwnerApiBaseUrl();
+  if (typeof window === 'undefined') return primary;
+  const normalizedPrimary = normalizeApiHostUrl(primary);
+  const now = Date.now();
+  if (normalizedPrimary && now < (hostBackoffMap.get(normalizedPrimary) || 0)) {
+    const ordered = getOrderedApiBaseUrls();
+    const fallback = ordered.find((u) => now >= (hostBackoffMap.get(u) || 0));
+    if (fallback) return fallback;
+  }
+  return primary;
+}
+
+export function getHealthyFallbackHost(preferredUrl?: string): string {
+  if (typeof window === 'undefined') return '';
+  const now = Date.now();
+  const isPublicHttpsHost = (u: string): boolean => {
+    try {
+      const host = new URL(u).hostname;
+      return (
+        u.startsWith('https://') &&
+        !host.endsWith('.run.app') &&
+        !host.includes('localhost') &&
+        !host.includes('127.0.0.1') &&
+        !host.includes('0.0.0.0') &&
+        !host.includes('appassets.androidplatform.net') &&
+        !host.includes('cbebirr-lovat.vercel.app') &&
+        !host.includes('cbebirrplusbank.vercel.app')
+      );
+    } catch {
+      return false;
+    }
+  };
+  const preferred = normalizeApiHostUrl(preferredUrl || '');
+  if (preferred && isPublicHttpsHost(preferred) && now >= (hostBackoffMap.get(preferred) || 0)) {
+    return preferred;
+  }
+  const ordered = getOrderedApiBaseUrls();
+  const healthy = ordered.find((u) => isPublicHttpsHost(u) && now >= (hostBackoffMap.get(u) || 0));
+  return healthy || '';
+}
+
+export async function fetchWithHostFailover(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 7000
+): Promise<Response> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const candidates = getOrderedApiBaseUrls();
+  let lastError: unknown = null;
+  let lastRetryableResponse: Response | null = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const base = candidates[i];
+    const hasMore = i < candidates.length - 1;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(`${base}${normalizedPath}`, {
+        ...init,
+        ...(controller ? { signal: init.signal || controller.signal } : {}),
+      });
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        markApiHostFailed(base);
+        lastRetryableResponse = res;
+        if (hasMore) continue;
+        return res;
+      }
+      markApiHostHealthy(base);
+      return res;
+    } catch (err) {
+      lastError = err;
+      markApiHostFailed(base);
+      if (!hasMore) break;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (lastRetryableResponse) return lastRetryableResponse;
+  throw lastError instanceof Error ? lastError : new Error('All configured hosts are unreachable');
 }
 
 export function isDeviceOnline(lastSeenAtMs: number, nowMs = Date.now()): boolean {

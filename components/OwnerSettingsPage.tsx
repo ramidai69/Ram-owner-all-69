@@ -6,12 +6,15 @@ import {
   ArrowLeft,
   CheckCircle2,
   Database,
+  FileText,
+  Globe,
   Pencil,
   Plus,
   Radio,
   RefreshCw,
   Save,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -44,10 +47,21 @@ interface PublicEnvDatabaseSummary {
   lastError?: string;
 }
 
+interface PublicBackupHostSummary {
+  id: string;
+  label: string;
+  url: string;
+  hostHint: string;
+  enabled: boolean;
+  addedAtMs: number;
+  updatedAtMs: number;
+}
+
 interface SettingsSummary {
   turn: PublicTurnSummary | null;
   envTurnActive: boolean;
   extraDatabases: PublicExtraDatabaseSummary[];
+  backupHosts?: PublicBackupHostSummary[];
   envDatabases: PublicEnvDatabaseSummary[];
   firestoreConfigured: boolean;
   updatedAtMs: number;
@@ -61,6 +75,18 @@ interface HealthTargetResult {
   ok: boolean;
   latencyMs: number;
   docCount: number;
+  error?: string;
+}
+
+interface HostHealthResult {
+  id: string;
+  label: string;
+  url: string;
+  hostHint: string;
+  role: 'primary' | 'backup';
+  ok: boolean;
+  status: number;
+  latencyMs: number;
   error?: string;
 }
 
@@ -90,8 +116,24 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
   const [editDbUrl, setEditDbUrl] = useState('');
   const [confirmDeleteDbId, setConfirmDeleteDbId] = useState<string | null>(null);
 
+  // Backup host form state
+  const [showAddHost, setShowAddHost] = useState(false);
+  const [newHostLabel, setNewHostLabel] = useState('');
+  const [newHostUrl, setNewHostUrl] = useState('');
+
+  const [editingHostId, setEditingHostId] = useState<string | null>(null);
+  const [editHostLabel, setEditHostLabel] = useState('');
+  const [editHostUrl, setEditHostUrl] = useState('');
+  const [confirmDeleteHostId, setConfirmDeleteHostId] = useState<string | null>(null);
+
   // Health test results
   const [healthMap, setHealthMap] = useState<Record<string, HealthTargetResult>>({});
+  const [hostHealthMap, setHostHealthMap] = useState<Record<string, HostHealthResult>>({});
+
+  // Bulk .env paste import state
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [bulkErrors, setBulkErrors] = useState<string[]>([]);
 
   const flash = useCallback((type: 'ok' | 'err', text: string) => {
     setBanner({ type, text });
@@ -299,6 +341,199 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
     }
   };
 
+  const handleAddHost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newHostUrl.trim()) {
+      flash('err', 'Enter a valid host URL (e.g. https://my-app.onrender.com)');
+      return;
+    }
+    setBusyKey('host_add');
+    setBanner(null);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'add_host',
+        label: newHostLabel.trim(),
+        url: newHostUrl.trim(),
+        enabled: true,
+      });
+      if (res?.settings) {
+        setSettings(res.settings as SettingsSummary);
+      }
+      setNewHostLabel('');
+      setNewHostUrl('');
+      setShowAddHost(false);
+      flash(
+        'ok',
+        res?.persisted === false
+          ? 'Backup host added in memory (no primary DB connected yet).'
+          : 'Backup host URL saved and synced to devices.'
+      );
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Failed to add backup host');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleToggleHost = async (host: PublicBackupHostSummary) => {
+    setBusyKey(`host_toggle_${host.id}`);
+    setBanner(null);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'update_host',
+        id: host.id,
+        enabled: !host.enabled,
+      });
+      if (res?.settings) {
+        setSettings(res.settings as SettingsSummary);
+      }
+      flash('ok', `${host.label} ${!host.enabled ? 'enabled' : 'disabled'}.`);
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Failed to update backup host');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleSaveEditHost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingHostId) return;
+    setBusyKey(`host_edit_${editingHostId}`);
+    setBanner(null);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'update_host',
+        id: editingHostId,
+        label: editHostLabel.trim(),
+        ...(editHostUrl.trim() ? { url: editHostUrl.trim() } : {}),
+      });
+      if (res?.settings) {
+        setSettings(res.settings as SettingsSummary);
+      }
+      setEditingHostId(null);
+      setEditHostLabel('');
+      setEditHostUrl('');
+      flash('ok', 'Backup host updated.');
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Failed to update backup host');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleDeleteHost = async (id: string) => {
+    setBusyKey(`host_del_${id}`);
+    setBanner(null);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'delete_host',
+        id,
+      });
+      if (res?.settings) {
+        setSettings(res.settings as SettingsSummary);
+      }
+      setConfirmDeleteHostId(null);
+      flash('ok', 'Backup host removed.');
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Failed to remove backup host');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleTestHosts = async () => {
+    setBusyKey('host_test');
+    setBanner(null);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'test_hosts',
+        primaryHost: typeof window !== 'undefined' ? window.location.origin : '',
+      });
+      const hosts: HostHealthResult[] = Array.isArray(res?.health?.hosts)
+        ? res.health.hosts
+        : [];
+      const nextMap: Record<string, HostHealthResult> = {};
+      let okCount = 0;
+      for (const h of hosts) {
+        nextMap[h.id] = h;
+        if (h.ok) okCount += 1;
+      }
+      setHostHealthMap(nextMap);
+      flash(
+        okCount > 0 || hosts.length === 0 ? 'ok' : 'err',
+        hosts.length === 0
+          ? 'No hosts to test.'
+          : `${okCount}/${hosts.length} hosts reachable.`
+      );
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Host check failed');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const BULK_TEMPLATE = [
+    '# Paste your backup hosts & backup databases here (KEY=VALUE)',
+    'BACKUP_HOST_1=https://your-backup-1.vercel.app',
+    'BACKUP_HOST_2=https://your-backup-2.onrender.com',
+    'BACKUP_HOST_3=https://your-backup-3.koyeb.app',
+    'BACKUP_HOST_4=https://your-backup-4.up.railway.app',
+    'BACKUP_HOST_5=https://your-backup-5.netlify.app',
+    '',
+    'BACKUP_DB_1=postgresql://user:pass@host1/db?sslmode=require',
+    'BACKUP_DB_2=postgresql://user:pass@host2/db?sslmode=require',
+    'BACKUP_DB_3=postgresql://user:pass@host3/db?sslmode=require',
+    'BACKUP_DB_4=postgresql://user:pass@host4/db?sslmode=require',
+    'BACKUP_DB_5=postgresql://user:pass@host5/db?sslmode=require',
+    '',
+    '# Optional TURN server:',
+    '# TURN_URLS=turn:global.relay.metered.ca:80, turns:global.relay.metered.ca:443',
+    '# TURN_USERNAME=your_username',
+    '# TURN_CREDENTIAL=your_password',
+  ].join('\n');
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkText.trim()) {
+      flash('err', 'Paste at least one KEY=VALUE line or URL.');
+      return;
+    }
+    setBusyKey('bulk_import');
+    setBanner(null);
+    setBulkErrors([]);
+    try {
+      const res = await postOwnerSettingsAction({
+        action: 'bulk_import',
+        text: bulkText,
+      });
+      if (res?.settings) {
+        applySettings(res.settings as SettingsSummary);
+      }
+      const report = res?.report || {};
+      const errs: string[] = Array.isArray(report.errors) ? report.errors : [];
+      setBulkErrors(errs);
+      const parts: string[] = [];
+      if (report.addedHosts > 0) parts.push(`${report.addedHosts} host(s) added`);
+      if (report.addedDbs > 0) parts.push(`${report.addedDbs} DB(s) added`);
+      if (report.turnUpdated) parts.push('TURN updated');
+      if (report.skippedHosts > 0) parts.push(`${report.skippedHosts} host(s) already saved`);
+      if (report.skippedDbs > 0) parts.push(`${report.skippedDbs} DB(s) already saved`);
+      if (parts.length > 0 && errs.length === 0) {
+        setBulkText('');
+        setShowBulkImport(false);
+        flash('ok', `Imported: ${parts.join(', ')}.`);
+      } else if (parts.length > 0) {
+        flash('ok', `Imported: ${parts.join(', ')} (${errs.length} issue(s) below).`);
+      } else {
+        flash('err', errs[0] || 'Nothing new was imported.');
+      }
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Bulk import failed');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#0e1621] text-slate-100 overflow-hidden">
       {/* Header */}
@@ -315,7 +550,7 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
           <div className="min-w-0">
             <h2 className="text-[14px] font-bold text-white truncate">Settings (Variables)</h2>
             <p className="text-[10.5px] text-[#7f91a4] truncate">
-              TURN &amp; Backup Database URLs
+              TURN, Backup Databases &amp; Backup Host Links
             </p>
           </div>
         </div>
@@ -352,6 +587,79 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
           </div>
         )}
 
+        {/* Bulk .env Paste Import Section */}
+        <section className="rounded-2xl bg-[#17212b] border border-[#5eb5f7]/25 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#2b5278]/60 border border-[#5eb5f7]/30 flex items-center justify-center text-[#5eb5f7] shrink-0">
+                <Upload className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[13px] font-bold text-white leading-tight">
+                  Bulk Import (.env Paste)
+                </h3>
+                <p className="text-[10.5px] text-[#7f91a4]">
+                  Paste many Hosts, DBs &amp; TURN keys at once
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowBulkImport((prev) => !prev);
+                setBulkErrors([]);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#2b5278]/80 hover:bg-[#356694] text-white text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              {showBulkImport ? <X className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+              <span>{showBulkImport ? 'Close' : 'Paste'}</span>
+            </button>
+          </div>
+
+          {showBulkImport && (
+            <form onSubmit={handleBulkImport} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] text-[#7f91a4]">
+                  Supports <code className="text-slate-300">KEY=VALUE</code> or bare URLs (1 per line)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setBulkText(BULK_TEMPLATE)}
+                  className="text-[10px] font-semibold text-[#5eb5f7] hover:underline cursor-pointer shrink-0"
+                >
+                  Insert 5+5 template
+                </button>
+              </div>
+              <textarea
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                rows={8}
+                placeholder={'BACKUP_HOST_1=https://app2.vercel.app\nBACKUP_DB_1=postgresql://user:pass@host/db\n...'}
+                spellCheck={false}
+                autoComplete="off"
+                className="w-full bg-[#0e1621] border border-white/10 rounded-xl p-2.5 text-[11px] font-mono text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7] leading-relaxed"
+              />
+              {bulkErrors.length > 0 && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-400/25 p-2 space-y-1 max-h-28 overflow-y-auto">
+                  {bulkErrors.map((errMsg, idx) => (
+                    <p key={idx} className="text-[10px] text-rose-200 leading-snug">
+                      • {errMsg}
+                    </p>
+                  ))}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={busyKey === 'bulk_import'}
+                className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11.5px] font-bold py-2 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{busyKey === 'bulk_import' ? 'Importing...' : 'Import & Save All'}</span>
+              </button>
+            </form>
+          )}
+        </section>
+
         {/* TURN Server Section */}
         <section className="rounded-2xl bg-[#17212b] border border-white/10 p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -373,7 +681,7 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
                     : 'bg-slate-500/15 text-slate-300 border-white/10'
               }`}
             >
-              {settings?.turn ? 'App Active' : settings?.envTurnActive ? 'Vercel Env' : 'Not Set'}
+              {settings?.turn ? 'App Active' : settings?.envTurnActive ? 'Server Env' : 'Not Set'}
             </span>
           </div>
 
@@ -479,7 +787,7 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
               </div>
               <div className="min-w-0">
                 <h3 className="text-[13px] font-bold text-white leading-tight">Database URLs</h3>
-                <p className="text-[10.5px] text-[#7f91a4]">Primary (Vercel) &amp; extra backup DBs</p>
+                <p className="text-[10.5px] text-[#7f91a4]">Primary (Server) &amp; unlimited backup DBs</p>
               </div>
             </div>
 
@@ -494,11 +802,11 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
             </button>
           </div>
 
-          {/* Read-only Vercel Env Databases */}
+          {/* Read-only Server Env Databases */}
           {(settings?.envDatabases?.length || 0) > 0 && (
             <div className="space-y-1.5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#7f91a4]">
-                From Vercel Env
+                From Server Env
               </p>
               {settings?.envDatabases.map((db) => {
                 const h = healthMap[db.id];
@@ -731,9 +1039,256 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
           </div>
         </section>
 
+        {/* Backup Host Links Section */}
+        <section className="rounded-2xl bg-[#17212b] border border-white/10 p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0">
+                <Globe className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[13px] font-bold text-white leading-tight">Backup Host Links</h3>
+                <p className="text-[10.5px] text-[#7f91a4]">Unlimited failover hosts (auto-switch)</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleTestHosts()}
+              disabled={busyKey === 'host_test' || loading}
+              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Activity className={`w-3.5 h-3.5 text-[#5eb5f7] ${busyKey === 'host_test' ? 'animate-pulse' : ''}`} />
+              <span>{busyKey === 'host_test' ? 'Testing...' : 'Test All'}</span>
+            </button>
+          </div>
+
+          {/* Current Primary Host Row */}
+          {typeof window !== 'undefined' && (
+            <div className="rounded-xl bg-[#0e1621] border border-white/10 px-2.5 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-white truncate">Current Host</span>
+                  <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-white/5 text-slate-300 uppercase">
+                    primary
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#7f91a4] truncate">
+                  {hostHealthMap.primary?.hostHint || window.location.hostname}
+                </p>
+              </div>
+              <div className="shrink-0">
+                {hostHealthMap.primary ? (
+                  <span
+                    className={`text-[10px] font-bold flex items-center gap-1 ${
+                      hostHealthMap.primary.ok ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {hostHealthMap.primary.ok ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
+                    {hostHealthMap.primary.ok ? `${hostHealthMap.primary.latencyMs}ms` : 'Err'}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-semibold text-emerald-300">Active</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Extra Owner-Added Backup Hosts */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#7f91a4]">
+                Added in Owner APK ({settings?.backupHosts?.length || 0})
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddHost((prev) => !prev);
+                  setEditingHostId(null);
+                }}
+                className="px-2 py-1 rounded-md bg-[#2b5278]/70 hover:bg-[#356694] text-white text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                {showAddHost ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                <span>{showAddHost ? 'Close' : 'Add Host'}</span>
+              </button>
+            </div>
+
+            {showAddHost && (
+              <form
+                onSubmit={handleAddHost}
+                className="rounded-xl bg-[#0e1621] border border-[#5eb5f7]/30 p-2.5 space-y-2"
+              >
+                <input
+                  type="text"
+                  value={newHostLabel}
+                  onChange={(e) => setNewHostLabel(e.target.value)}
+                  placeholder="Name (e.g. Render Backup, Vercel 2)"
+                  maxLength={60}
+                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+                />
+                <input
+                  type="text"
+                  value={newHostUrl}
+                  onChange={(e) => setNewHostUrl(e.target.value)}
+                  placeholder="https://your-backup-app.onrender.com"
+                  autoComplete="off"
+                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+                />
+                <button
+                  type="submit"
+                  disabled={busyKey === 'host_add'}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11.5px] font-bold py-1.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{busyKey === 'host_add' ? 'Saving...' : 'Save Backup Host'}</span>
+                </button>
+              </form>
+            )}
+
+            {(settings?.backupHosts?.length || 0) === 0 ? (
+              <p className="text-[11px] text-[#7f91a4] py-2 text-center bg-[#0e1621]/60 rounded-xl border border-dashed border-white/10">
+                No backup host links added yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {settings?.backupHosts?.map((host) => {
+                  const h = hostHealthMap[host.id];
+                  const isEditing = editingHostId === host.id;
+                  const isConfirmDel = confirmDeleteHostId === host.id;
+
+                  return (
+                    <div
+                      key={host.id}
+                      className="rounded-xl bg-[#0e1621] border border-white/10 p-2.5 space-y-2"
+                    >
+                      {isEditing ? (
+                        <form onSubmit={handleSaveEditHost} className="space-y-2">
+                          <input
+                            type="text"
+                            value={editHostLabel}
+                            onChange={(e) => setEditHostLabel(e.target.value)}
+                            placeholder="Label"
+                            maxLength={60}
+                            className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                          />
+                          <input
+                            type="text"
+                            value={editHostUrl}
+                            onChange={(e) => setEditHostUrl(e.target.value)}
+                            placeholder={host.url}
+                            autoComplete="off"
+                            className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="submit"
+                              disabled={busyKey === `host_edit_${host.id}`}
+                              className="flex-1 bg-[#2b5278] hover:bg-[#356694] text-white text-[11px] font-bold py-1.5 rounded-lg cursor-pointer"
+                            >
+                              {busyKey === `host_edit_${host.id}` ? 'Saving...' : 'Save Changes'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingHostId(null);
+                                setEditHostLabel('');
+                                setEditHostUrl('');
+                              }}
+                              className="px-3 py-1.5 bg-white/10 hover:bg-white/15 text-slate-200 text-[11px] font-semibold rounded-lg cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11.5px] font-bold text-white truncate">
+                                {host.label}
+                              </span>
+                              {h && (
+                                <span
+                                  className={`text-[9.5px] font-bold ${
+                                    h.ok ? 'text-emerald-300' : 'text-rose-300'
+                                  }`}
+                                >
+                                  {h.ok ? `${h.latencyMs}ms` : h.status ? `HTTP ${h.status}` : 'Err'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-[#7f91a4] truncate">
+                              {host.hostHint}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleHost(host)}
+                              disabled={busyKey === `host_toggle_${host.id}`}
+                              className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                host.enabled
+                                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                                  : 'bg-slate-500/15 border-white/10 text-slate-400'
+                              }`}
+                            >
+                              {host.enabled ? 'ON' : 'OFF'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingHostId(host.id);
+                                setEditHostLabel(host.label);
+                                setEditHostUrl(host.url);
+                                setShowAddHost(false);
+                                setConfirmDeleteHostId(null);
+                              }}
+                              className="w-7 h-7 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center text-slate-300 cursor-pointer"
+                              aria-label={`Edit ${host.label}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+
+                            {isConfirmDel ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteHost(host.id)}
+                                disabled={busyKey === `host_del_${host.id}`}
+                                className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Del?
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteHostId(host.id)}
+                                className="w-7 h-7 rounded-md bg-rose-500/15 hover:bg-rose-500/25 flex items-center justify-center text-rose-300 cursor-pointer"
+                                aria-label={`Delete ${host.label}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
         <p className="text-[10.5px] text-[#7f91a4] px-1 leading-relaxed pb-2">
-          Keep your primary <code className="text-slate-300">DATABASE_URL</code> on Vercel so the
-          server always starts cleanly. Passwords stay hidden on the server after saving.
+          Set the same primary <code className="text-slate-300">DATABASE_URL</code> on each host
+          (Netlify, Vercel, Render, Koyeb, Railway, etc.). Backup hosts and backup DBs added here
+          are synced automatically to all devices.
         </p>
       </div>
     </div>

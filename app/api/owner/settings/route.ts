@@ -2,12 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { OWNER_PIN } from '@/lib/owner-types';
 import { checkAllDatabasesHealth } from '@/lib/firestore-admin';
 import {
+  addBackupHost,
   addExtraDatabase,
   buildPublicSettingsSummary,
+  bulkImportRuntimeVariables,
+  checkAllHostsHealth,
+  deleteBackupHost,
   deleteExtraDatabase,
   deleteTurnSettings,
   loadRuntimeVariables,
   saveTurnSettings,
+  updateBackupHost,
   updateExtraDatabase,
 } from '@/lib/runtime-settings';
 
@@ -146,6 +151,92 @@ export async function POST(req: NextRequest) {
       const health = await checkAllDatabasesHealth();
       return NextResponse.json(
         { success: true, health },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'add_host') {
+      const result = await addBackupHost({
+        label: typeof body.label === 'string' ? body.label : undefined,
+        url: String(body.url || ''),
+        enabled: body.enabled !== false,
+      });
+      if (!result.ok) {
+        return NextResponse.json(
+          { success: false, error: result.error },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        { success: true, settings: result.summary, persisted: result.persisted },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'update_host') {
+      const result = await updateBackupHost({
+        id: String(body.id || ''),
+        label: typeof body.label === 'string' ? body.label : undefined,
+        url: typeof body.url === 'string' ? body.url : undefined,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      });
+      if (!result.ok) {
+        return NextResponse.json(
+          { success: false, error: result.error },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        { success: true, settings: result.summary, persisted: result.persisted },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'delete_host') {
+      const result = await deleteBackupHost(String(body.id || ''));
+      if (!result.ok) {
+        return NextResponse.json(
+          { success: false, error: result.error },
+          { status: 404, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        { success: true, settings: result.summary, persisted: result.persisted },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'test_hosts') {
+      const forwardedHost = req.headers.get('x-forwarded-host') || req.headers.get('host') || '';
+      const proto = req.headers.get('x-forwarded-proto') || (forwardedHost.startsWith('localhost') || forwardedHost.startsWith('127.0.0.1') ? 'http' : 'https');
+      const primaryUrl =
+        typeof body.primaryHost === 'string' && body.primaryHost.trim()
+          ? body.primaryHost.trim()
+          : forwardedHost
+            ? `${proto}://${forwardedHost}`
+            : process.env.NEXT_PUBLIC_APP_URL || '';
+      const health = await checkAllHostsHealth(primaryUrl);
+      return NextResponse.json(
+        { success: true, health },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'bulk_import') {
+      const result = await bulkImportRuntimeVariables(String(body.text || ''));
+      if (!result.ok) {
+        return NextResponse.json(
+          { success: false, error: result.error },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          settings: result.summary,
+          report: result.report,
+          persisted: result.persisted,
+        },
         { headers: CORS_HEADERS }
       );
     }

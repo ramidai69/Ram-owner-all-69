@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncDeviceHeartbeat } from '@/lib/owner-store';
+import { getEnabledBackupHostUrls } from '@/lib/runtime-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -86,10 +87,13 @@ export async function POST(req: NextRequest) {
       ussdRunnerApp: typeof body.ussdRunnerApp === 'string' ? body.ussdRunnerApp : undefined,
     });
 
-    const responsePayload =
+    const backupHosts = await getEnabledBackupHostUrls().catch(() => []);
+    const basePayload =
       body.includeDevice || body.checkOnly
         ? { ...result.syncResponse, device: result.device }
         : result.syncResponse;
+    const responsePayload =
+      backupHosts.length > 0 ? { ...basePayload, backupHosts } : basePayload;
 
     return NextResponse.json(responsePayload, { headers: CORS_HEADERS });
   } catch (error: any) {

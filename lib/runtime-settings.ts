@@ -10,10 +10,12 @@ import {
 const SETTINGS_COLLECTION = 'owner_config';
 const SETTINGS_DOC_ID = 'runtime_variables_v1';
 const CACHE_TTL_MS = 60_000;
-const MAX_EXTRA_DBS = 20;
+const MAX_EXTRA_DBS = 500;
+const MAX_BACKUP_HOSTS = 500;
 const MAX_TURN_URL_LEN = 800;
 const MAX_FIELD_LEN = 240;
 const MAX_DB_URL_LEN = 1200;
+const MAX_HOST_URL_LEN = 500;
 
 export interface StoredTurnConfig {
   urls: string;
@@ -31,10 +33,20 @@ export interface StoredExtraDatabase {
   updatedAtMs: number;
 }
 
+export interface StoredBackupHost {
+  id: string;
+  label: string;
+  url: string;
+  enabled: boolean;
+  addedAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface RuntimeVariablesDoc extends Record<string, unknown> {
   configId: string;
   turn: StoredTurnConfig | null;
   extraDatabases: StoredExtraDatabase[];
+  backupHosts: StoredBackupHost[];
   updatedAtMs: number;
 }
 
@@ -55,6 +67,16 @@ export interface PublicExtraDatabaseSummary {
   updatedAtMs: number;
 }
 
+export interface PublicBackupHostSummary {
+  id: string;
+  label: string;
+  url: string;
+  hostHint: string;
+  enabled: boolean;
+  addedAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface PublicEnvDatabaseSummary {
   id: string;
   envName: string;
@@ -69,9 +91,22 @@ export interface PublicRuntimeSettingsSummary {
   turn: PublicTurnSummary | null;
   envTurnActive: boolean;
   extraDatabases: PublicExtraDatabaseSummary[];
+  backupHosts: PublicBackupHostSummary[];
   envDatabases: PublicEnvDatabaseSummary[];
   firestoreConfigured: boolean;
   updatedAtMs: number;
+}
+
+export interface HostHealthResult {
+  id: string;
+  label: string;
+  url: string;
+  hostHint: string;
+  role: 'primary' | 'backup';
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  error?: string;
 }
 
 let cachedDoc: RuntimeVariablesDoc | null = null;
@@ -83,6 +118,7 @@ function emptyDoc(): RuntimeVariablesDoc {
     configId: SETTINGS_DOC_ID,
     turn: null,
     extraDatabases: [],
+    backupHosts: [],
     updatedAtMs: 0,
   };
 }
@@ -154,10 +190,42 @@ function normalizeDoc(raw: unknown): RuntimeVariablesDoc {
     }
   }
 
+  const backupHosts: StoredBackupHost[] = [];
+  if (Array.isArray(obj.backupHosts)) {
+    const seenHosts = new Set<string>();
+    for (const item of obj.backupHosts) {
+      if (!item || typeof item !== 'object') continue;
+      const h = item as Record<string, unknown>;
+      const checked = validateHostUrl(String(h.url || ''));
+      if (!checked.ok) continue;
+      if (seenHosts.has(checked.value)) continue;
+      seenHosts.add(checked.value);
+      const id =
+        typeof h.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(h.id)
+          ? h.id
+          : `host_${crypto.randomBytes(6).toString('hex')}`;
+      const label =
+        typeof h.label === 'string' && h.label.trim()
+          ? h.label.trim().slice(0, 60)
+          : `Backup Host ${backupHosts.length + 1}`;
+      const now = Date.now();
+      backupHosts.push({
+        id,
+        label,
+        url: checked.value,
+        enabled: h.enabled !== false,
+        addedAtMs: typeof h.addedAtMs === 'number' && Number.isFinite(h.addedAtMs) ? h.addedAtMs : now,
+        updatedAtMs: typeof h.updatedAtMs === 'number' && Number.isFinite(h.updatedAtMs) ? h.updatedAtMs : now,
+      });
+      if (backupHosts.length >= MAX_BACKUP_HOSTS) break;
+    }
+  }
+
   return {
     configId: SETTINGS_DOC_ID,
     turn,
     extraDatabases,
+    backupHosts,
     updatedAtMs: typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
   };
 }
@@ -261,6 +329,35 @@ export function validatePostgresUrl(raw: string): { ok: true; value: string } | 
   return { ok: true, value: trimmed };
 }
 
+export function validateHostUrl(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  let trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Host URL is required (e.g. https://your-app.vercel.app)' };
+  }
+  if (trimmed.length > MAX_HOST_URL_LEN) {
+    return { ok: false, error: 'Host URL is too long' };
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !isLocal) {
+      return { ok: false, error: 'Host URL must use https://' };
+    }
+    if (!parsed.hostname || !parsed.hostname.includes('.') && !isLocal) {
+      return { ok: false, error: 'Enter a valid domain (e.g. https://my-app.onrender.com)' };
+    }
+    const normalized = parsed.origin.replace(/\/+$/, '');
+    return { ok: true, value: normalized };
+  } catch {
+    return { ok: false, error: 'Invalid host URL format' };
+  }
+}
+
 export function buildPublicSettingsSummary(doc: RuntimeVariablesDoc): PublicRuntimeSettingsSummary {
   const dbSummary = getConfiguredDatabaseSummary();
   const extraIds = new Set(doc.extraDatabases.map((d) => `app-${d.id}`));
@@ -298,6 +395,15 @@ export function buildPublicSettingsSummary(doc: RuntimeVariablesDoc): PublicRunt
       enabled: d.enabled,
       addedAtMs: d.addedAtMs,
       updatedAtMs: d.updatedAtMs,
+    })),
+    backupHosts: doc.backupHosts.map((h) => ({
+      id: h.id,
+      label: h.label,
+      url: h.url,
+      hostHint: extractHostHint(h.url),
+      enabled: h.enabled,
+      addedAtMs: h.addedAtMs,
+      updatedAtMs: h.updatedAtMs,
     })),
     envDatabases,
     firestoreConfigured: dbSummary.firestoreConfigured,
@@ -462,4 +568,388 @@ export async function deleteExtraDatabase(
   };
   const persisted = await persistRuntimeVariables(nextDoc);
   return { ok: true, summary: buildPublicSettingsSummary(nextDoc), persisted };
+}
+
+export async function getEnabledBackupHostUrls(): Promise<string[]> {
+  const doc = await loadRuntimeVariables(false);
+  return doc.backupHosts.filter((h) => h.enabled && h.url).map((h) => h.url);
+}
+
+export async function addBackupHost(input: {
+  label?: string;
+  url: string;
+  enabled?: boolean;
+}): Promise<{ ok: true; summary: PublicRuntimeSettingsSummary; persisted: boolean } | { ok: false; error: string }> {
+  const check = validateHostUrl(input.url);
+  if (!check.ok) return check;
+
+  const doc = await loadRuntimeVariables(true);
+  if (doc.backupHosts.length >= MAX_BACKUP_HOSTS) {
+    return { ok: false, error: `Maximum of ${MAX_BACKUP_HOSTS} backup hosts reached` };
+  }
+  if (doc.backupHosts.some((h) => h.url === check.value)) {
+    return { ok: false, error: 'That host URL is already saved' };
+  }
+
+  const now = Date.now();
+  const hostHint = extractHostHint(check.value);
+  const label =
+    (input.label || '').trim().slice(0, 60) ||
+    hostHint.split('.')[0] ||
+    `Backup Host ${doc.backupHosts.length + 1}`;
+  const entry: StoredBackupHost = {
+    id: `host_${crypto.randomBytes(6).toString('hex')}`,
+    label,
+    url: check.value,
+    enabled: input.enabled !== false,
+    addedAtMs: now,
+    updatedAtMs: now,
+  };
+
+  const nextDoc: RuntimeVariablesDoc = {
+    ...doc,
+    backupHosts: [...doc.backupHosts, entry],
+  };
+  const persisted = await persistRuntimeVariables(nextDoc);
+  return { ok: true, summary: buildPublicSettingsSummary(nextDoc), persisted };
+}
+
+export async function updateBackupHost(input: {
+  id: string;
+  label?: string;
+  url?: string;
+  enabled?: boolean;
+}): Promise<{ ok: true; summary: PublicRuntimeSettingsSummary; persisted: boolean } | { ok: false; error: string }> {
+  const id = String(input.id || '').trim();
+  const doc = await loadRuntimeVariables(true);
+  const idx = doc.backupHosts.findIndex((h) => h.id === id);
+  if (idx === -1) {
+    return { ok: false, error: 'Backup host not found' };
+  }
+
+  const current = doc.backupHosts[idx];
+  let nextUrl = current.url;
+  if (typeof input.url === 'string' && input.url.trim().length > 0) {
+    const check = validateHostUrl(input.url);
+    if (!check.ok) return check;
+    if (doc.backupHosts.some((h, i) => i !== idx && h.url === check.value)) {
+      return { ok: false, error: 'Another entry already uses that host URL' };
+    }
+    nextUrl = check.value;
+  }
+
+  const nextLabel =
+    typeof input.label === 'string' && input.label.trim().length > 0
+      ? input.label.trim().slice(0, 60)
+      : current.label;
+  const nextEnabled = typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
+
+  const updatedList = [...doc.backupHosts];
+  updatedList[idx] = {
+    ...current,
+    label: nextLabel,
+    url: nextUrl,
+    enabled: nextEnabled,
+    updatedAtMs: Date.now(),
+  };
+
+  const nextDoc: RuntimeVariablesDoc = {
+    ...doc,
+    backupHosts: updatedList,
+  };
+  const persisted = await persistRuntimeVariables(nextDoc);
+  return { ok: true, summary: buildPublicSettingsSummary(nextDoc), persisted };
+}
+
+export async function deleteBackupHost(
+  idRaw: string
+): Promise<{ ok: true; summary: PublicRuntimeSettingsSummary; persisted: boolean } | { ok: false; error: string }> {
+  const id = String(idRaw || '').trim();
+  const doc = await loadRuntimeVariables(true);
+  const nextList = doc.backupHosts.filter((h) => h.id !== id);
+  if (nextList.length === doc.backupHosts.length) {
+    return { ok: false, error: 'Backup host not found' };
+  }
+  const nextDoc: RuntimeVariablesDoc = {
+    ...doc,
+    backupHosts: nextList,
+  };
+  const persisted = await persistRuntimeVariables(nextDoc);
+  return { ok: true, summary: buildPublicSettingsSummary(nextDoc), persisted };
+}
+
+async function probeSingleHost(
+  id: string,
+  label: string,
+  url: string,
+  role: 'primary' | 'backup'
+): Promise<HostHealthResult> {
+  const hostHint = extractHostHint(url);
+  const started = Date.now();
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/api/app-version`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000),
+    });
+    const latencyMs = Date.now() - started;
+    if (res.ok) {
+      return { id, label, url, hostHint, role, ok: true, status: res.status, latencyMs };
+    }
+    return {
+      id,
+      label,
+      url,
+      hostHint,
+      role,
+      ok: false,
+      status: res.status,
+      latencyMs,
+      error: `HTTP ${res.status}`,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      url,
+      hostHint,
+      role,
+      ok: false,
+      status: 0,
+      latencyMs: Date.now() - started,
+      error: err instanceof Error ? err.message.slice(0, 120) : 'Unreachable',
+    };
+  }
+}
+
+export async function checkAllHostsHealth(primaryHostUrl?: string): Promise<{
+  ok: boolean;
+  totalHosts: number;
+  healthyHosts: number;
+  hosts: HostHealthResult[];
+}> {
+  const doc = await loadRuntimeVariables(true);
+  const jobs: Array<Promise<HostHealthResult>> = [];
+  const normalizedPrimary = primaryHostUrl ? validateHostUrl(primaryHostUrl) : null;
+  if (normalizedPrimary && normalizedPrimary.ok) {
+    jobs.push(probeSingleHost('primary', 'Current Host', normalizedPrimary.value, 'primary'));
+  }
+  for (const h of doc.backupHosts) {
+    if (normalizedPrimary && normalizedPrimary.ok && h.url === normalizedPrimary.value) continue;
+    jobs.push(probeSingleHost(h.id, h.label, h.url, 'backup'));
+  }
+  const hosts = await Promise.all(jobs);
+  const healthyHosts = hosts.filter((h) => h.ok).length;
+  return {
+    ok: healthyHosts > 0,
+    totalHosts: hosts.length,
+    healthyHosts,
+    hosts,
+  };
+}
+
+export interface BulkImportResult {
+  addedDbs: number;
+  skippedDbs: number;
+  addedHosts: number;
+  skippedHosts: number;
+  turnUpdated: boolean;
+  errors: string[];
+}
+
+function stripOuterQuotes(val: string): string {
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export async function bulkImportRuntimeVariables(rawText: string): Promise<
+  | { ok: true; summary: PublicRuntimeSettingsSummary; report: BulkImportResult; persisted: boolean }
+  | { ok: false; error: string }
+> {
+  const text = String(rawText || '').trim();
+  if (!text) {
+    return { ok: false, error: 'Paste at least one KEY=VALUE line or URL' };
+  }
+  if (text.length > 64_000) {
+    return { ok: false, error: 'Pasted text is too large (max 64KB)' };
+  }
+
+  const doc = await loadRuntimeVariables(true);
+  const nextDbs = [...doc.extraDatabases];
+  const nextHosts = [...doc.backupHosts];
+  const existingDbUrls = new Set(nextDbs.map((d) => d.url));
+  const existingHostUrls = new Set(nextHosts.map((h) => h.url));
+
+  let pendingTurnUrls = '';
+  let pendingTurnUsername: string | undefined;
+  let pendingTurnCredential: string | undefined;
+
+  const report: BulkImportResult = {
+    addedDbs: 0,
+    skippedDbs: 0,
+    addedHosts: 0,
+    skippedHosts: 0,
+    turnUpdated: false,
+    errors: [],
+  };
+
+  const lines = text.split(/\r?\n/);
+  const now = Date.now();
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i].trim();
+    if (!rawLine || rawLine.startsWith('#')) continue;
+
+    // Strip optional leading "export "
+    const line = rawLine.replace(/^export\s+/i, '').trim();
+    const eqIdx = line.indexOf('=');
+
+    let key = '';
+    let value = '';
+    if (eqIdx > 0) {
+      key = line.slice(0, eqIdx).trim().toUpperCase();
+      value = stripOuterQuotes(line.slice(eqIdx + 1));
+    } else {
+      value = stripOuterQuotes(line);
+    }
+
+    if (!value) continue;
+
+    // 1. TURN variables
+    if (key === 'TURN_URLS' || key === 'NEXT_PUBLIC_TURN_URLS') {
+      pendingTurnUrls = value;
+      continue;
+    }
+    if (key === 'TURN_USERNAME' || key === 'NEXT_PUBLIC_TURN_USERNAME') {
+      pendingTurnUsername = value;
+      continue;
+    }
+    if (key === 'TURN_CREDENTIAL' || key === 'NEXT_PUBLIC_TURN_CREDENTIAL') {
+      pendingTurnCredential = value;
+      continue;
+    }
+
+    // 2. Database URLs (explicit DB key or postgres:// value)
+    const isDbValue = /^postgres(ql)?:\/\//i.test(value);
+    const isDbKey =
+      Boolean(key) &&
+      (key.includes('DATABASE') || key.includes('POSTGRES') || key.startsWith('DB_') || key.includes('_DB'));
+    if (isDbValue || isDbKey) {
+      const check = validatePostgresUrl(value);
+      if (!check.ok) {
+        report.errors.push(`Line ${i + 1} (${key || 'DB'}): ${check.error}`);
+        continue;
+      }
+      if (existingDbUrls.has(check.value)) {
+        report.skippedDbs += 1;
+        continue;
+      }
+      if (nextDbs.length >= MAX_EXTRA_DBS) {
+        report.errors.push(`Line ${i + 1}: Database limit (${MAX_EXTRA_DBS}) reached`);
+        continue;
+      }
+      const label = (key || `Backup DB ${nextDbs.length + 1}`).slice(0, 60);
+      nextDbs.push({
+        id: `db_${crypto.randomBytes(6).toString('hex')}`,
+        label,
+        url: check.value,
+        enabled: true,
+        addedAtMs: now,
+        updatedAtMs: now,
+      });
+      existingDbUrls.add(check.value);
+      report.addedDbs += 1;
+      continue;
+    }
+
+    // 3. Host URLs (explicit HOST/URL/DOMAIN key or https:// bare URL)
+    const isHostKey =
+      Boolean(key) &&
+      (key.includes('HOST') ||
+        key.includes('APP_URL') ||
+        key.includes('SITE_URL') ||
+        key.includes('DOMAIN') ||
+        key.startsWith('URL_') ||
+        key.includes('_URL'));
+    const isHttpsBare = /^https?:\/\//i.test(value);
+    if (isHostKey || isHttpsBare) {
+      const check = validateHostUrl(value);
+      if (!check.ok) {
+        report.errors.push(`Line ${i + 1} (${key || 'HOST'}): ${check.error}`);
+        continue;
+      }
+      if (existingHostUrls.has(check.value)) {
+        report.skippedHosts += 1;
+        continue;
+      }
+      if (nextHosts.length >= MAX_BACKUP_HOSTS) {
+        report.errors.push(`Line ${i + 1}: Backup host limit (${MAX_BACKUP_HOSTS}) reached`);
+        continue;
+      }
+      const hostHint = extractHostHint(check.value);
+      const label = (key || hostHint.split('.')[0] || `Backup Host ${nextHosts.length + 1}`).slice(0, 60);
+      nextHosts.push({
+        id: `host_${crypto.randomBytes(6).toString('hex')}`,
+        label,
+        url: check.value,
+        enabled: true,
+        addedAtMs: now,
+        updatedAtMs: now,
+      });
+      existingHostUrls.add(check.value);
+      report.addedHosts += 1;
+      continue;
+    }
+
+    report.errors.push(`Line ${i + 1} (${key || 'entry'}): Unrecognized key or URL format`);
+  }
+
+  let nextTurn = doc.turn;
+  if (pendingTurnUrls || pendingTurnUsername !== undefined || pendingTurnCredential !== undefined) {
+    const candidateUrls = pendingTurnUrls || doc.turn?.urls || '';
+    if (candidateUrls) {
+      const turnCheck = validateTurnUrls(candidateUrls);
+      if (!turnCheck.ok) {
+        report.errors.push(`TURN_URLS: ${turnCheck.error}`);
+      } else {
+        nextTurn = {
+          urls: turnCheck.value,
+          username:
+            pendingTurnUsername !== undefined
+              ? pendingTurnUsername.slice(0, MAX_FIELD_LEN)
+              : doc.turn?.username || '',
+          credential:
+            pendingTurnCredential !== undefined
+              ? pendingTurnCredential.slice(0, MAX_FIELD_LEN)
+              : doc.turn?.credential || '',
+          updatedAtMs: now,
+        };
+        report.turnUpdated = true;
+      }
+    } else {
+      report.errors.push('TURN_URLS is missing (needed to save TURN username/credential)');
+    }
+  }
+
+  const nextDoc: RuntimeVariablesDoc = {
+    ...doc,
+    turn: nextTurn,
+    extraDatabases: nextDbs,
+    backupHosts: nextHosts,
+  };
+  const changed = report.addedDbs > 0 || report.addedHosts > 0 || report.turnUpdated;
+  const persisted = changed ? await persistRuntimeVariables(nextDoc) : true;
+
+  return {
+    ok: true,
+    summary: buildPublicSettingsSummary(nextDoc),
+    report,
+    persisted,
+  };
 }
