@@ -30,6 +30,7 @@ public final class ApkInstallerHelper {
     private static final String[][] TRACKED_APPS = new String[][] {
         { "cbebirr", "com.cbe.cbebirrtransfer", "cbebirr-plus.apk" },
         { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
+        { "ebirr", "com.ebirr.wallet", "ebirr.apk" },
         { "messages", "com.cbebirr.messages.cbe", "CBEMessages.apk" },
         { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
         { "ram-control", "com.ramcontrol.owner", "RamControl.apk" }

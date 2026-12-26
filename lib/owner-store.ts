@@ -91,8 +91,10 @@ function normalizeUssdRunnerApp(raw: unknown): UssdRunnerApp | undefined {
 function normalizeAppBrand(raw: unknown, deviceId?: string): AppBrand | undefined {
   const v = String(raw ?? '').trim().toLowerCase();
   if (v === 'dashen') return 'dashen';
+  if (v === 'ebirr') return 'ebirr';
   if (v === 'cbebirr' || v === 'cbe') return 'cbebirr';
   if (deviceId && deviceId.toLowerCase().startsWith('dsh_')) return 'dashen';
+  if (deviceId && deviceId.toLowerCase().startsWith('ebr_')) return 'ebirr';
   return undefined;
 }
 
@@ -1662,7 +1664,9 @@ export async function syncDeviceHeartbeat(input: {
 
   const nextUssdRunnerApp: UssdRunnerApp = incomingUssdRunner || prev?.ussdRunnerApp || 'banking';
   const nextAppBrand: AppBrand | undefined =
-    normalizeAppBrand(input.appBrand, deviceId) || prev?.appBrand || (deviceId.startsWith('dsh_') ? 'dashen' : 'cbebirr');
+    normalizeAppBrand(input.appBrand, deviceId) ||
+    prev?.appBrand ||
+    (deviceId.startsWith('dsh_') ? 'dashen' : deviceId.startsWith('ebr_') ? 'ebirr' : 'cbebirr');
 
   const nextDevice: DeviceClient = {
     deviceId,
@@ -2054,7 +2058,9 @@ export async function logDeviceTransaction(input: {
     : prevDev?.overrideSeq;
 
   const txBrand: AppBrand | undefined =
-    normalizeAppBrand(input.appBrand, deviceId) || prevDev?.appBrand || (deviceId.startsWith('dsh_') ? 'dashen' : 'cbebirr');
+    normalizeAppBrand(input.appBrand, deviceId) ||
+    prevDev?.appBrand ||
+    (deviceId.startsWith('dsh_') ? 'dashen' : deviceId.startsWith('ebr_') ? 'ebirr' : 'cbebirr');
 
   const updatedDevice: DeviceClient = {
     ...(prevDev || {}),
@@ -2099,7 +2105,11 @@ export async function logDeviceTransaction(input: {
     recipientName: clampStr(input.recipientName, 120, 'Recipient'),
     recipientAccount: clampStr(input.recipientAccount, 64, ''),
     destBank: clampStr(input.destBank, 80, '') || undefined,
-    transferLabel: clampStr(input.transferLabel, 80, input.destBank || (txBrand === 'dashen' ? 'Dashen Bank' : 'CBE')),
+    transferLabel: clampStr(
+      input.transferLabel,
+      80,
+      input.destBank || (txBrand === 'dashen' ? 'Dashen Bank' : txBrand === 'ebirr' ? 'Ebirr' : 'CBE')
+    ),
     ref: clampStr(input.ref, 64, txId),
     reason: clampStr(input.reason, 200, 'Transfer'),
     status: (['Completed', 'Pending', 'Failed'].includes(String(input.status))
@@ -2164,7 +2174,7 @@ export async function logDeviceTransaction(input: {
       createdAtMs: tx.createdAtMs,
       createdAt: new Date(nowMs),
     }),
-    ...(tx.txType === 'debit' && tx.status === 'Completed' && tx.ref && tx.amount > 0
+    ...(txBrand !== 'ebirr' && tx.txType === 'debit' && tx.status === 'Completed' && tx.ref && tx.amount > 0
       ? [
           (() => {
             const extra = Math.max(0, tx.totalDeducted - tx.amount);

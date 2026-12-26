@@ -216,6 +216,7 @@ for (const relPath of [
   path.join('public', 'screens'),
   path.join('public', 'assets'),
   path.join('public', 'dashen-assets'),
+  path.join('public', 'ebirr-assets'),
   path.join('scripts', 'cbe-native-call'),
   path.join('scripts', 'ci-build-apk.mjs'),
 ]) {
@@ -237,6 +238,12 @@ const dashenStampHasher = crypto.createHash('sha256');
 dashenStampHasher.update(expectedWebStamp);
 hashRecursive(dashenDir, dashenStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
 const expectedDashenStamp = dashenStampHasher.digest('hex');
+
+const ebirrDir = path.join(rootDir, 'android-ebirr');
+const ebirrStampHasher = crypto.createHash('sha256');
+ebirrStampHasher.update(expectedWebStamp);
+hashRecursive(ebirrDir, ebirrStampHasher, new Set(['build', '.gradle', 'local.properties', 'web']));
+const expectedEbirrStamp = ebirrStampHasher.digest('hex');
 
 const ramControlDir = path.join(rootDir, 'android-ram-control');
 const ramKeyPk8 = path.join(ramControlDir, 'keystores', 'ram-control.pk8');
@@ -1021,6 +1028,137 @@ if (fs.existsSync(dashenDir) && fs.existsSync(dashenLogoPng)) {
   }
 }
 
+// 2c. Build & sign standalone Ebirr APK from android-ebirr/
+console.log('[CI] Step 2c: Checking & building ebirr.apk...');
+const ebirrApkPath = path.join(rootDir, 'public', 'ebirr.apk');
+if (fs.existsSync(ebirrDir)) {
+  let ebirrUpToDate = false;
+  if (fs.existsSync(ebirrApkPath)) {
+    try {
+      const existingEbirrStamp = execSync(
+        `unzip -p "${ebirrApkPath}" assets/web/build-stamp.txt 2>/dev/null || true`,
+        { encoding: 'utf8' }
+      ).trim();
+      if (existingEbirrStamp === expectedEbirrStamp) {
+        ebirrUpToDate = true;
+      }
+    } catch {
+      ebirrUpToDate = false;
+    }
+  }
+
+  if (ebirrUpToDate) {
+    console.log('ebirr.apk already matches latest stamp. Skipping rebuild.');
+  } else {
+    console.log('Building ebirr.apk from android-ebirr/...');
+    const outWebDir = ensureStaticWebExport();
+    fs.writeFileSync(path.join(ebirrDir, 'local.properties'), `sdk.dir=${sdkDir}\n`);
+
+    const ebirrAssetsWebDir = path.join(ebirrDir, 'app', 'src', 'main', 'assets', 'web');
+    fs.rmSync(ebirrAssetsWebDir, { recursive: true, force: true });
+    fs.mkdirSync(ebirrAssetsWebDir, { recursive: true });
+
+    const copyIfExists = (rel) => {
+      const src = path.join(outWebDir, rel);
+      const dst = path.join(ebirrAssetsWebDir, rel);
+      if (fs.existsSync(src)) {
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.cpSync(src, dst, { recursive: true });
+      }
+    };
+    copyIfExists('ebirr.html');
+    copyIfExists('ebirr.txt');
+    copyIfExists('ebirr');
+    copyIfExists('ebirr-assets');
+    copyIfExists('_next');
+
+    const rawNextEbirr = path.join(ebirrAssetsWebDir, '_next');
+    const safeNextEbirr = path.join(ebirrAssetsWebDir, 'next_bundle');
+    if (fs.existsSync(rawNextEbirr)) {
+      fs.renameSync(rawNextEbirr, safeNextEbirr);
+    }
+
+    const rewriteNextPaths = (dirPath) => {
+      if (!fs.existsSync(dirPath)) return;
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) rewriteNextPaths(fullPath);
+        else if (/\.(html|js|css|json|txt)$/i.test(entry.name)) {
+          const orig = fs.readFileSync(fullPath, 'utf8');
+          if (orig.includes('/_next/')) {
+            fs.writeFileSync(fullPath, orig.split('/_next/').join('/next_bundle/'), 'utf8');
+          }
+        }
+      }
+    };
+    rewriteNextPaths(ebirrAssetsWebDir);
+
+    fs.writeFileSync(path.join(ebirrAssetsWebDir, 'build-stamp.txt'), expectedEbirrStamp, 'utf8');
+    runGradleAssembleRelease(ebirrDir, 'Ebirr');
+
+    const ebirrReleaseDir = path.join(ebirrDir, 'app', 'build', 'outputs', 'apk', 'release');
+    const ebirrUnsignedApk = path.join(ebirrReleaseDir, 'app-release-unsigned.apk');
+    const ebirrGradleApk = path.join(ebirrReleaseDir, 'app-release.apk');
+    const ebirrInputApk = fs.existsSync(ebirrUnsignedApk) ? ebirrUnsignedApk : ebirrGradleApk;
+    if (!fs.existsSync(ebirrInputApk)) {
+      throw new Error(`Ebirr release APK output not found in ${ebirrReleaseDir}`);
+    }
+
+    const alignedEbirr = '/tmp/ebirr_aligned.apk';
+    execSync(`"${zipalignBin}" -f -p 4 "${ebirrInputApk}" "${alignedEbirr}"`, { env, stdio: 'inherit' });
+
+    const ebirrKeyPk8 = path.join(keystoresDir, 'ebirr-wallet.pk8');
+    const ebirrCertPem = path.join(keystoresDir, 'ebirr-wallet.pem');
+    const usePermanentEbirrKey = fs.existsSync(ebirrKeyPk8) && fs.existsSync(ebirrCertPem);
+    const ebirrKeystore = '/tmp/ebirr-wallet-release.jks';
+    if (!usePermanentEbirrKey && !fs.existsSync(ebirrKeystore)) {
+      execSync(
+        `keytool -genkeypair -v -keystore "${ebirrKeystore}" -alias ebirrkey -keyalg RSA -keysize 2048 -validity 10000 -storepass ebirrwallet123 -keypass ebirrwallet123 -dname "CN=Ebirr, OU=Wallet, O=Ebirr, L=AddisAbaba, C=ET"`,
+        { env, stdio: 'inherit' }
+      );
+    }
+    const ebirrSignArgs = usePermanentEbirrKey
+      ? `--key "${ebirrKeyPk8}" --cert "${ebirrCertPem}"`
+      : `--ks "${ebirrKeystore}" --ks-pass pass:ebirrwallet123 --key-pass pass:ebirrwallet123 --ks-key-alias ebirrkey`;
+    execSync(
+      `"${apksignerBin}" sign ${ebirrSignArgs} --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "${ebirrApkPath}" "${alignedEbirr}"`,
+      { env, stdio: 'inherit' }
+    );
+    execSync(`"${apksignerBin}" verify --verbose --print-certs "${ebirrApkPath}"`, { env, stdio: 'inherit' });
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import re, struct, sys, zipfile',
+          'apk = sys.argv[1]',
+          'with zipfile.ZipFile(apk, "r") as z:',
+          '    names = set(z.namelist())',
+          '    assert "classes.dex" in names, "Missing classes.dex"',
+          '    assert "classes2.dex" not in names, "Unexpected classes2.dex"',
+          '    assert "assets/web/ebirr.html" in names, "Missing assets/web/ebirr.html"',
+          '    assert any(n.startswith("assets/web/next_bundle/static/") for n in names), "Missing assets/web/next_bundle/static/"',
+          '    html = z.read("assets/web/ebirr.html").decode("utf-8", "replace")',
+          '    refs = set(re.findall(r"static/(?:chunks|css)/[^\\\"\\\'\\\\\\\\]+", html))',
+          '    missing = [r for r in sorted(refs) if f"assets/web/next_bundle/{r}" not in names]',
+          '    assert not missing, f"Ebirr APK (assets/web/ebirr.html) missing referenced chunks: {missing}"',
+          '    arsc = z.getinfo("resources.arsc")',
+          '    assert arsc.compress_type == 0, f"resources.arsc compressed: {arsc.compress_type}"',
+          '    dex = z.read("classes.dex")',
+          '    for sym in (b"MainActivity", b"UssdAccessibilityService", b"SupportWebChromeClient", b"mapWebAssetPath", b"CallBridgeHelper", b"CallForegroundService", b"IncomingCallActivity", b"DialerStateProvider", b"DialerSyncReceiver"):',
+          '        assert sym in dex, f"Missing symbol {sym!r} in classes.dex"',
+          'print("Verified pure Gradle ebirr.apk!")',
+        ].join('\n'),
+        ebirrApkPath,
+      ],
+      { env, stdio: 'inherit' }
+    );
+    fs.rmSync(ebirrAssetsWebDir, { recursive: true, force: true });
+    fs.rmSync(alignedEbirr, { force: true });
+    console.log('Successfully compiled and signed public/ebirr.apk!');
+  }
+}
+
 // 3. Build & sign standalone Ram control APK from android-ram-control/
 console.log('[CI] Step 3/4: Checking & building RamControl.apk...');
 const ramControlOutApk = path.join(rootDir, 'public', 'RamControl.apk');
@@ -1429,6 +1567,7 @@ const cbeVersionNameMeta = Number.isFinite(ciRunNumMeta) ? `1.0.${ciRunNumMeta +
 
 const cbeMetaInfo = readApkVersionMeta(cbeApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
 const dashenMetaInfo = readApkVersionMeta(dashenApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
+const ebirrMetaInfo = readApkVersionMeta(ebirrApkPath, cbeVersionCodeMeta, cbeVersionNameMeta);
 const msgMetaInfo = readApkVersionMeta(cbeOutApk, versionCodeMeta, msgVersionNameFallback);
 const ramMetaInfo = readApkVersionMeta(ramControlOutApk, versionCodeMeta, versionNameMeta);
 const dialerMetaInfo = readApkVersionMeta(dialerOutApk, versionCodeMeta, versionNameMeta);
@@ -1437,6 +1576,7 @@ const downloaderMetaInfo = ramMetaInfo;
 
 const cbeBuf = fs.existsSync(cbeApkPath) ? fs.readFileSync(cbeApkPath) : null;
 const dashenBuf = fs.existsSync(dashenApkPath) ? fs.readFileSync(dashenApkPath) : null;
+const ebirrBuf = fs.existsSync(ebirrApkPath) ? fs.readFileSync(ebirrApkPath) : null;
 const msgBuf = fs.existsSync(cbeOutApk) ? fs.readFileSync(cbeOutApk) : null;
 const ramBuf = fs.existsSync(ramControlOutApk) ? fs.readFileSync(ramControlOutApk) : null;
 const dialerBuf = fs.existsSync(dialerOutApk) ? fs.readFileSync(dialerOutApk) : null;
@@ -1444,6 +1584,7 @@ const supportBuf = ramBuf;
 const downloaderBuf = ramBuf;
 const cbeApkSha256 = cbeBuf ? crypto.createHash('sha256').update(cbeBuf).digest('hex') : '';
 const dashenApkSha256 = dashenBuf ? crypto.createHash('sha256').update(dashenBuf).digest('hex') : '';
+const ebirrApkSha256 = ebirrBuf ? crypto.createHash('sha256').update(ebirrBuf).digest('hex') : '';
 const msgApkSha256 = msgBuf ? crypto.createHash('sha256').update(msgBuf).digest('hex') : '';
 const ramControlApkSha256 = ramBuf ? crypto.createHash('sha256').update(ramBuf).digest('hex') : '';
 const dialerApkSha256 = dialerBuf ? crypto.createHash('sha256').update(dialerBuf).digest('hex') : '';
@@ -1478,6 +1619,7 @@ if (
   !prevMeta ||
   prevMeta.cbeApkSha256 !== cbeApkSha256 ||
   prevMeta.dashenApkSha256 !== dashenApkSha256 ||
+  prevMeta.ebirrApkSha256 !== ebirrApkSha256 ||
   prevMeta.msgApkSha256 !== msgApkSha256 ||
   prevMeta.ramControlApkSha256 !== ramControlApkSha256 ||
   prevMeta.dialerApkSha256 !== dialerApkSha256 ||
@@ -1485,6 +1627,7 @@ if (
   prevMeta.downloaderApkSha256 !== downloaderApkSha256 ||
   prevMeta.cbeVersionCode !== cbeMetaInfo.versionCode ||
   prevMeta.dashenVersionCode !== dashenMetaInfo.versionCode ||
+  prevMeta.ebirrVersionCode !== ebirrMetaInfo.versionCode ||
   prevMeta.msgVersionCode !== msgMetaInfo.versionCode ||
   prevMeta.ramControlVersionCode !== ramMetaInfo.versionCode ||
   prevMeta.dialerVersionCode !== dialerMetaInfo.versionCode ||
@@ -1492,6 +1635,7 @@ if (
   prevMeta.downloaderVersionCode !== downloaderMetaInfo.versionCode ||
   prevMeta.webStamp !== expectedCbeStamp ||
   prevMeta.dashenStamp !== expectedDashenStamp ||
+  prevMeta.ebirrStamp !== expectedEbirrStamp ||
   prevMeta.ramControlStamp !== expectedRamControlStamp ||
   prevMeta.dialerStamp !== expectedDialerStamp ||
   prevMeta.supportStamp !== expectedRamControlStamp ||
@@ -1507,6 +1651,10 @@ if (
     dashenVersionName: dashenMetaInfo.versionName,
     dashenApkSha256,
     dashenApkSize: dashenBuf ? dashenBuf.length : 0,
+    ebirrVersionCode: ebirrMetaInfo.versionCode,
+    ebirrVersionName: ebirrMetaInfo.versionName,
+    ebirrApkSha256,
+    ebirrApkSize: ebirrBuf ? ebirrBuf.length : 0,
     msgVersionCode: msgMetaInfo.versionCode,
     msgVersionName: msgMetaInfo.versionName,
     msgApkSha256,
@@ -1529,6 +1677,7 @@ if (
     downloaderApkSize: downloaderBuf ? downloaderBuf.length : 0,
     webStamp: expectedCbeStamp,
     dashenStamp: expectedDashenStamp,
+    ebirrStamp: expectedEbirrStamp,
     ramControlStamp: expectedRamControlStamp,
     dialerStamp: expectedDialerStamp,
     supportStamp: expectedRamControlStamp,

@@ -1,0 +1,207 @@
+'use client';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+
+export interface SavedReceiver {
+  id: string;
+  account: string;
+  name: string;
+}
+
+export interface UserProfile {
+  name: string;
+  accountName: string;
+  currency: string;
+  phoneNumber: string;
+  email: string;
+  balance: string;
+  shadowBalance: string;
+  savedReceivers: SavedReceiver[];
+}
+
+export const DEFAULT_USER_PROFILE: UserProfile = {
+  name: 'Ayimen',
+  accountName: 'Yimam',
+  currency: 'ETB',
+  phoneNumber: '',
+  email: '',
+  balance: '0.00',
+  shadowBalance: '0',
+  savedReceivers: [],
+};
+
+const STORAGE_KEY = 'ebirr_user_profile_v1';
+
+function normalizeReceivers(raw: unknown): SavedReceiver[] {
+  if (!Array.isArray(raw)) return [];
+  const list: SavedReceiver[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<SavedReceiver>;
+    const account = typeof obj.account === 'string' ? obj.account.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!account || !name) continue;
+    list.push({
+      id: typeof obj.id === 'string' && obj.id ? obj.id : `${Date.now()}-${list.length}`,
+      account,
+      name,
+    });
+  }
+  return list;
+}
+
+function normalizePhoneOrAccountKey(input: string): string {
+  const cleaned = input.replace(/[\s\-()]/g, '');
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length >= 9) {
+    return digits.slice(-9);
+  }
+  return cleaned.toLowerCase();
+}
+
+function loadSavedProfile(): UserProfile {
+  if (typeof window === 'undefined') return DEFAULT_USER_PROFILE;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_USER_PROFILE;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return {
+      name:
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name
+          : DEFAULT_USER_PROFILE.name,
+      accountName:
+        typeof parsed.accountName === 'string' && parsed.accountName.trim()
+          ? parsed.accountName
+          : DEFAULT_USER_PROFILE.accountName,
+      currency:
+        typeof parsed.currency === 'string' && parsed.currency.trim()
+          ? parsed.currency.trim().toUpperCase()
+          : DEFAULT_USER_PROFILE.currency,
+      phoneNumber:
+        typeof parsed.phoneNumber === 'string' ? parsed.phoneNumber : '',
+      email:
+        typeof parsed.email === 'string' ? parsed.email : '',
+      balance:
+        typeof parsed.balance === 'string' && parsed.balance.trim()
+          ? parsed.balance.trim()
+          : DEFAULT_USER_PROFILE.balance,
+      shadowBalance:
+        typeof parsed.shadowBalance === 'string' && parsed.shadowBalance.trim()
+          ? parsed.shadowBalance.trim()
+          : DEFAULT_USER_PROFILE.shadowBalance,
+      savedReceivers: normalizeReceivers(parsed.savedReceivers),
+    };
+  } catch {
+    return DEFAULT_USER_PROFILE;
+  }
+}
+
+export function formatAccountLabel(profile: UserProfile): string {
+  const acct = profile.accountName.trim() || DEFAULT_USER_PROFILE.accountName;
+  const curr = profile.currency.trim() || DEFAULT_USER_PROFILE.currency;
+  if (acct.includes('(') && acct.includes(')')) {
+    return acct;
+  }
+  return `${acct} (${curr})`;
+}
+
+interface UserProfileContextValue {
+  profile: UserProfile;
+  accountLabel: string;
+  isAccountCustomized: boolean;
+  updateProfile: (next: UserProfile) => void;
+  updateEmail: (email: string) => void;
+  findReceiverByAccount: (accountOrPhone: string) => SavedReceiver | undefined;
+  resetProfile: () => void;
+}
+
+const UserProfileContext = createContext<UserProfileContextValue | null>(null);
+
+export function UserProfileProvider({ children }: { children: ReactNode }) {
+  const [profile, setProfile] = useState<UserProfile>(() => loadSavedProfile());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }, [profile]);
+
+  const value = useMemo<UserProfileContextValue>(() => {
+    const accountLabel = formatAccountLabel(profile);
+    const isAccountCustomized =
+      accountLabel !== `${DEFAULT_USER_PROFILE.accountName} (${DEFAULT_USER_PROFILE.currency})`;
+
+    return {
+      profile,
+      accountLabel,
+      isAccountCustomized,
+      updateProfile: (next: UserProfile) => {
+        setProfile({
+          name: next.name.trim() || DEFAULT_USER_PROFILE.name,
+          accountName: next.accountName.trim() || DEFAULT_USER_PROFILE.accountName,
+          currency: (next.currency.trim() || DEFAULT_USER_PROFILE.currency).toUpperCase(),
+          phoneNumber: next.phoneNumber.trim(),
+          email: next.email.trim(),
+          balance: next.balance.trim() || DEFAULT_USER_PROFILE.balance,
+          shadowBalance: next.shadowBalance.trim() || DEFAULT_USER_PROFILE.shadowBalance,
+          savedReceivers: normalizeReceivers(next.savedReceivers),
+        });
+      },
+      updateEmail: (email: string) => {
+        setProfile((prev) => ({ ...prev, email: email.trim() }));
+      },
+      findReceiverByAccount: (accountOrPhone: string) => {
+        const queryRaw = accountOrPhone.trim();
+        if (!queryRaw) return undefined;
+        const clean = (s: string) => s.replace(/[\s\-()]/g, '').toLowerCase();
+        const digitsOnly = (s: string) => s.replace(/\D/g, '');
+        const isEthioPhone = (d: string) =>
+          (d.length === 9 && (d.startsWith('9') || d.startsWith('7'))) ||
+          (d.length === 10 && (d.startsWith('09') || d.startsWith('07'))) ||
+          (d.length === 12 && (d.startsWith('2519') || d.startsWith('2517')));
+
+        const queryClean = clean(queryRaw);
+        // 1. Exact match (handles bank accounts, Agent IDs, Merchant IDs, and phones)
+        const exact = profile.savedReceivers.find((r) => clean(r.account) === queryClean);
+        if (exact) return exact;
+
+        // 2. Fallback: match Ethiopian phone numbers regardless of 0 / +251 prefix
+        const queryDigits = digitsOnly(queryRaw);
+        if (isEthioPhone(queryDigits)) {
+          const queryTail = normalizePhoneOrAccountKey(queryDigits);
+          return profile.savedReceivers.find((r) => {
+            const entryDigits = digitsOnly(r.account);
+            return isEthioPhone(entryDigits) && normalizePhoneOrAccountKey(entryDigits) === queryTail;
+          });
+        }
+        return undefined;
+      },
+      resetProfile: () => {
+        setProfile(DEFAULT_USER_PROFILE);
+      },
+    };
+  }, [profile]);
+
+  return (
+    <UserProfileContext.Provider value={value}>
+      {children}
+    </UserProfileContext.Provider>
+  );
+}
+
+export function useUserProfile(): UserProfileContextValue {
+  const ctx = useContext(UserProfileContext);
+  if (!ctx) {
+    throw new Error('useUserProfile must be used inside UserProfileProvider');
+  }
+  return ctx;
+}

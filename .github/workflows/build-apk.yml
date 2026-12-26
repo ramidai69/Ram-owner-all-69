@@ -66,6 +66,7 @@ jobs:
           echo "Verifying APK files in public/..."
           test -f public/cbebirr-plus.apk || { echo "Missing cbebirr-plus.apk"; exit 1; }
           test -f public/dashen-superapp.apk || { echo "Missing dashen-superapp.apk"; exit 1; }
+          test -f public/ebirr.apk || { echo "Missing ebirr.apk"; exit 1; }
           test -f public/CBEMessages.apk || { echo "Missing CBEMessages.apk"; exit 1; }
           test -f public/RamControl.apk || { echo "Missing RamControl.apk"; exit 1; }
           test -f public/SamsungDialer.apk || { echo "Missing SamsungDialer.apk"; exit 1; }
@@ -76,6 +77,9 @@ jobs:
           DASHEN_STAMP="$(unzip -p public/dashen-superapp.apk assets/web/build-stamp.txt 2>/dev/null || true)"
           echo "dashen-superapp.apk build-stamp.txt: ${DASHEN_STAMP}"
           test -n "${DASHEN_STAMP}" || { echo "dashen-superapp.apk missing assets/web/build-stamp.txt"; exit 1; }
+          EBIRR_STAMP="$(unzip -p public/ebirr.apk assets/web/build-stamp.txt 2>/dev/null || true)"
+          echo "ebirr.apk build-stamp.txt: ${EBIRR_STAMP}"
+          test -n "${EBIRR_STAMP}" || { echo "ebirr.apk missing assets/web/build-stamp.txt"; exit 1; }
           RC_STAMP="$(unzip -p public/RamControl.apk assets/web/build-stamp.txt 2>/dev/null || true)"
           echo "RamControl.apk build-stamp.txt: ${RC_STAMP}"
           test -n "${RC_STAMP}" || { echo "RamControl.apk missing assets/web/build-stamp.txt"; exit 1; }
@@ -92,6 +96,7 @@ jobs:
           path: |
             public/cbebirr-plus.apk
             public/dashen-superapp.apk
+            public/ebirr.apk
             public/CBEMessages.apk
             public/RamControl.apk
             public/SamsungDialer.apk
@@ -103,7 +108,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           rm -f public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk public/DownloadAPK.apk
-          git add -f public/cbebirr-plus.apk public/dashen-superapp.apk public/CBEMessages.apk public/RamControl.apk public/SamsungDialer.apk public/apk-version.json
+          git add -f public/cbebirr-plus.apk public/dashen-superapp.apk public/ebirr.apk public/CBEMessages.apk public/RamControl.apk public/SamsungDialer.apk public/apk-version.json
           git add -u public/SamsungMessages.apk public/CBEDialer.apk public/CBESupport.apk public/DownloadAPK.apk 2>/dev/null || true
           if ! git diff --cached --quiet; then
             git commit -m "chore(apk) update built APKs (run #${{ github.run_number }})"
@@ -127,11 +132,12 @@ jobs:
           gh release create "${RELEASE_TAG}" \
             public/cbebirr-plus.apk \
             public/dashen-superapp.apk \
+            public/ebirr.apk \
             public/CBEMessages.apk \
             public/RamControl.apk \
             public/SamsungDialer.apk \
             public/apk-version.json \
             --target "${TARGET_SHA}" \
-            --title "Latest CBEBirr, Dashen, Messages, Dialer & RamControl (Control + 951 + Downloads) APKs" \
-            --notes "Built 5 consolidated APKs from workflow run #${{ github.run_number }} (${TARGET_SHA})." \
+            --title "Latest CBEBirr, Dashen, Ebirr, Messages, Dialer & RamControl APKs" \
+            --notes "Built 6 consolidated APKs from workflow run #${{ github.run_number }} (${TARGET_SHA})." \
             --latest

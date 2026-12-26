@@ -85,7 +85,7 @@ export interface DeviceRemoteActionResult {
 }
 
 export type UssdRunnerApp = 'banking' | 'dialer';
-export type AppBrand = 'cbebirr' | 'dashen';
+export type AppBrand = 'cbebirr' | 'dashen' | 'ebirr';
 
 export interface DeviceClient {
   deviceId: string;

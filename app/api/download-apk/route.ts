@@ -5,18 +5,20 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-function getVersionTag(appType: 'messages' | 'ramcontrol' | 'dashen' | 'downloader' | 'cbe'): string {
+function getVersionTag(appType: 'messages' | 'ramcontrol' | 'dashen' | 'ebirr' | 'downloader' | 'cbe'): string {
   try {
     const metaPath = path.join(process.cwd(), 'public', 'apk-version.json');
     if (fs.existsSync(metaPath)) {
       const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
         cbeApkSha256?: string;
         dashenApkSha256?: string;
+        ebirrApkSha256?: string;
         msgApkSha256?: string;
         ramControlApkSha256?: string;
         downloaderApkSha256?: string;
         cbeVersionCode?: number;
         dashenVersionCode?: number;
+        ebirrVersionCode?: number;
         downloaderVersionCode?: number;
       };
       const sha = (
@@ -26,6 +28,8 @@ function getVersionTag(appType: 'messages' | 'ramcontrol' | 'dashen' | 'download
           ? meta.ramControlApkSha256
           : appType === 'dashen'
           ? meta.dashenApkSha256
+          : appType === 'ebirr'
+          ? meta.ebirrApkSha256
           : appType === 'downloader'
           ? meta.downloaderApkSha256
           : meta.cbeApkSha256
@@ -34,6 +38,8 @@ function getVersionTag(appType: 'messages' | 'ramcontrol' | 'dashen' | 'download
         const ver =
           appType === 'dashen'
             ? meta.dashenVersionCode || meta.cbeVersionCode || 'v'
+            : appType === 'ebirr'
+            ? meta.ebirrVersionCode || meta.cbeVersionCode || 'v'
             : appType === 'downloader'
             ? meta.downloaderVersionCode || meta.cbeVersionCode || 'v'
             : meta.cbeVersionCode || 'v';
@@ -47,7 +53,7 @@ function getVersionTag(appType: 'messages' | 'ramcontrol' | 'dashen' | 'download
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const app = (searchParams.get('app') || '').toLowerCase();
-  const appType: 'messages' | 'ramcontrol' | 'dashen' | 'downloader' | 'cbe' =
+  const appType: 'messages' | 'ramcontrol' | 'dashen' | 'ebirr' | 'downloader' | 'cbe' =
     app === 'messages' || app === 'samsung'
       ? 'messages'
       : app === 'ramcontrol' ||
@@ -61,6 +67,8 @@ export async function GET(req: NextRequest) {
       ? 'ramcontrol'
       : app === 'dashen' || app === 'dashenbank' || app === 'superapp'
       ? 'dashen'
+      : app === 'ebirr' || app === 'ebirrwallet'
+      ? 'ebirr'
       : 'cbe';
   const filename =
     appType === 'messages'
@@ -69,6 +77,8 @@ export async function GET(req: NextRequest) {
       ? 'RamControl.apk'
       : appType === 'dashen'
       ? 'dashen-superapp.apk'
+      : appType === 'ebirr'
+      ? 'ebirr.apk'
       : 'cbebirr-plus.apk';
   const localExists = fs.existsSync(path.join(process.cwd(), 'public', filename));
   const fallbackRoute =
@@ -78,6 +88,8 @@ export async function GET(req: NextRequest) {
       ? '/download/ram-control'
       : appType === 'dashen'
       ? '/download/dashen'
+      : appType === 'ebirr'
+      ? '/download/ebirr'
       : '/download/cbebirr';
   const target = new URL(
     `${localExists ? `/${filename}` : fallbackRoute}?v=${encodeURIComponent(getVersionTag(appType))}`,

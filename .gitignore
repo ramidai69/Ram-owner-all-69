@@ -21,6 +21,8 @@ android-cbebirr/local.properties
 android-cbebirr/app/src/main/assets/web/
 android-dashen/local.properties
 android-dashen/app/src/main/assets/web/
+android-ebirr/local.properties
+android-ebirr/app/src/main/assets/web/
 android-dialer/local.properties
 android-dialer/app/src/main/assets/web/
 public/*.apk

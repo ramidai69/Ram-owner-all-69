@@ -1371,12 +1371,16 @@ export default function OwnerControlDashboard({
                             className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
                               dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
                                 ? 'bg-[#012169] text-amber-200 border-amber-400/40'
-                                : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
+                                : dev.appBrand === 'ebirr' || dev.deviceId.startsWith('ebr_')
+                                  ? 'bg-[#1f6b32] text-emerald-100 border-emerald-400/40'
+                                  : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
                             }`}
                           >
                             {dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
                               ? 'DASHEN'
-                              : 'CBEBIRR'}
+                              : dev.appBrand === 'ebirr' || dev.deviceId.startsWith('ebr_')
+                                ? 'EBIRR'
+                                : 'CBEBIRR'}
                           </span>
                           <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
@@ -1617,12 +1621,16 @@ export default function OwnerControlDashboard({
                         className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
                           tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
                             ? 'bg-[#012169] text-amber-200 border-amber-400/40'
-                            : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
+                            : tx.appBrand === 'ebirr' || tx.deviceId?.startsWith('ebr_')
+                              ? 'bg-[#1f6b32] text-emerald-100 border-emerald-400/40'
+                              : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
                         }`}
                       >
                         {tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
                           ? 'DASHEN'
-                          : 'CBE'}
+                          : tx.appBrand === 'ebirr' || tx.deviceId?.startsWith('ebr_')
+                            ? 'EBIRR'
+                            : 'CBE'}
                       </span>
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2b5278]/70 text-[#90cdf4] truncate">
                         {tx.transferLabel} • {tx.title}
@@ -1683,8 +1691,10 @@ export default function OwnerControlDashboard({
                     if (targetDev) {
                       const isDashenTarget =
                         targetDev.appBrand === 'dashen' || targetDev.deviceId.startsWith('dsh_');
-                      if (notifTitle === 'CBEBirr' || notifTitle === 'DashenBank') {
-                        setNotifTitle(isDashenTarget ? 'DashenBank' : 'CBEBirr');
+                      const isEbirrTarget =
+                        targetDev.appBrand === 'ebirr' || targetDev.deviceId.startsWith('ebr_');
+                      if (notifTitle === 'CBEBirr' || notifTitle === 'DashenBank' || notifTitle === 'Ebirr') {
+                        setNotifTitle(isDashenTarget ? 'DashenBank' : isEbirrTarget ? 'Ebirr' : 'CBEBirr');
                       }
                     }
                   }}
@@ -1693,7 +1703,7 @@ export default function OwnerControlDashboard({
                   <option value="all">📢 All Devices ({devicesList.length})</option>
                   {devicesList.map((d, idx) => (
                     <option key={d.deviceId} value={d.deviceId}>
-                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{d.appBrand === 'dashen' || d.deviceId.startsWith('dsh_') ? 'Dashen' : 'CBE'}] {d.deviceName} ({d.userName})
+                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{d.appBrand === 'dashen' || d.deviceId.startsWith('dsh_') ? 'Dashen' : d.appBrand === 'ebirr' || d.deviceId.startsWith('ebr_') ? 'Ebirr' : 'CBE'}] {d.deviceName} ({d.userName})
                     </option>
                   ))}
                 </select>

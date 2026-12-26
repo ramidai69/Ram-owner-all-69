@@ -44,6 +44,7 @@ const UNLOCK_STORAGE_KEY = 'cbe_download_store_unlocked_v1';
 type StoreAppKey =
   | 'cbebirr'
   | 'dashen'
+  | 'ebirr'
   | 'messages'
   | 'dialer'
   | 'support'
@@ -78,6 +79,15 @@ const STORE_APKS: StoreApkEntry[] = [
     accentClass: 'bg-[#012169] text-white border border-amber-400/40',
     btnClass: 'bg-[#012169] hover:bg-[#0a3087] text-white border border-amber-400/30',
     fallbackSize: '~1.8 MB',
+  },
+  {
+    key: 'ebirr',
+    name: 'Ebirr Wallet Banking',
+    path: '/download/ebirr',
+    filename: 'Ebirr.apk',
+    accentClass: 'bg-[#3fa151] text-white border border-emerald-200/40',
+    btnClass: 'bg-[#3fa151] hover:bg-[#49b35d] text-white',
+    fallbackSize: '~2.2 MB',
   },
   {
     key: 'messages',
@@ -127,6 +137,16 @@ function renderAppIcon(key: StoreAppKey, dashenImgFailed: boolean, onDashenImgEr
       );
     }
     return <Smartphone className="w-5 h-5 text-amber-300" />;
+  }
+  if (key === 'ebirr') {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src="/ebirr-assets/ebirr-app-icon.png"
+        alt="Ebirr"
+        className="w-7 h-7 object-contain rounded"
+      />
+    );
   }
   if (key === 'messages') return <MessageSquare className="w-5 h-5" />;
   if (key === 'dialer') return <Phone className="w-5 h-5" />;
@@ -399,6 +419,7 @@ export default function DownloadStorePage() {
     if (!m) return fallback;
     if (key === 'cbebirr') return formatBytes(m.cbeApkSize) || fallback;
     if (key === 'dashen') return formatBytes(m.dashenApkSize) || fallback;
+    if (key === 'ebirr') return formatBytes(m.ebirrApkSize) || fallback;
     if (key === 'messages') return formatBytes(m.msgApkSize) || fallback;
     if (key === 'dialer') return formatBytes(m.dialerApkSize) || fallback;
     if (key === 'support') return formatBytes(m.supportApkSize) || fallback;
@@ -413,6 +434,9 @@ export default function DownloadStorePage() {
     if (key === 'cbebirr' && m.cbeVersionName) return `v${m.cbeVersionName}`;
     if (key === 'dashen' && (m.dashenVersionName || m.cbeVersionName)) {
       return `v${m.dashenVersionName || m.cbeVersionName}`;
+    }
+    if (key === 'ebirr' && m.ebirrVersionName) {
+      return `v${m.ebirrVersionName}`;
     }
     if (key === 'messages' && (m.msgVersionName || currentRun)) {
       return `v${m.msgVersionName || `1.2.${currentRun}`}`;
@@ -430,6 +454,7 @@ export default function DownloadStorePage() {
     if (!m) return runFallback;
     if (key === 'cbebirr') return m.cbeVersionCode ?? runFallback;
     if (key === 'dashen') return m.dashenVersionCode ?? m.cbeVersionCode ?? runFallback;
+    if (key === 'ebirr') return m.ebirrVersionCode ?? runFallback;
     if (key === 'messages') return m.msgVersionCode ?? runFallback;
     if (key === 'dialer') return m.dialerVersionCode ?? runFallback;
     if (key === 'support') return m.supportVersionCode ?? runFallback;

@@ -307,6 +307,9 @@ export interface SupportApkStatusData {
     dashenVersionCode?: number;
     dashenVersionName?: string;
     dashenApkSize?: number;
+    ebirrVersionCode?: number;
+    ebirrVersionName?: string;
+    ebirrApkSize?: number;
     msgVersionCode?: number;
     msgVersionName?: string;
     msgApkSize?: number;

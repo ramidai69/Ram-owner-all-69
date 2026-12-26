@@ -87,6 +87,31 @@ import {
   buildSharedUssdDialUri,
 } from '@/lib/bank-ussd-configs';
 import { load951Config } from '@/lib/dialer951Config';
+import {
+  EBIRR_ACCOUNT_MGMT_MENU_MSG,
+  EBIRR_BANK_TOTAL_PAGES,
+  EBIRR_KAAFIMF_BANK_MENU_MSG,
+  EBIRR_LANGUAGES,
+  EBIRR_LANGUAGE_MENU_MSG,
+  EBIRR_MAIN_MENU_MSG,
+  EBIRR_MINI_STATEMENT_MENU_MSG,
+  EBIRR_MOBILE_CARD_MENU_MSG,
+  EBIRR_PAYMENTS_MENU_MSG,
+  EBIRR_PIN_PROMPT_MSG,
+  EBIRR_SERVICE_SELECT_MSG,
+  EBIRR_SHOW_TRAN_MENU_MSG,
+  EBIRR_STATEMENT_OF_MSG,
+  EBIRR_USSD_LANGUAGE_KEY,
+  executeEbirrP2pTransfer,
+  formatEbirrBalanceAlert,
+  formatEbirrMiniStatement,
+  formatEbirrOtherBanksPage,
+  formatEbirrSendConfirmMsg,
+  getEbirrBankByNumber,
+  isValidEbirrBeneficiaryAccount,
+  resolveEbirrReceiverName,
+  verifyEbirrUssdPin,
+} from '@/lib/ebirr-ussd-data';
 
 interface SavedReceiver {
   id: string;
@@ -269,6 +294,25 @@ type UssdStage =
   | 'till_amount'
   | 'till_pin'
   | 'till_confirm'
+  | 'ebirr_service'
+  | 'ebirr_pin'
+  | 'ebirr_menu'
+  | 'ebirr_send_mobile'
+  | 'ebirr_send_amount'
+  | 'ebirr_send_confirm'
+  | 'ebirr_withdraw_agent'
+  | 'ebirr_payments'
+  | 'ebirr_merchant_id'
+  | 'ebirr_show_tran'
+  | 'ebirr_mini_stmt'
+  | 'ebirr_stmt_of'
+  | 'ebirr_mobile_card'
+  | 'ebirr_acct_mgmt'
+  | 'ebirr_language'
+  | 'ebirr_kaafi_bank'
+  | 'ebirr_bank_select'
+  | 'ebirr_bank_account'
+  | 'ebirr_bank_comment'
   | 'alert';
 
 type UssdFlowMode =
@@ -282,7 +326,8 @@ type UssdFlowMode =
   | 'withdraw_agent'
   | 'withdraw_branch'
   | 'airtime'
-  | 'till';
+  | 'till'
+  | 'ebirr';
 
 interface UssdDraft {
   mode: UssdFlowMode;
@@ -294,6 +339,7 @@ interface UssdDraft {
   subLabel?: string;
   bankId?: string;
   walletId?: string;
+  ebirrBankPage?: number;
   okOnly?: boolean;
   inputType?: 'text' | 'number' | 'password';
 }
@@ -4058,6 +4104,25 @@ export default function SamsungDialerApp() {
         return;
       }
 
+      if (clean === '*602#' || (clean.startsWith('*602*') && clean.endsWith('#'))) {
+        setUssdStage('running');
+        setTimeout(() => {
+          setUssdInput('');
+          setUssdDraft({
+            mode: 'ebirr',
+            target: '',
+            amount: '',
+            receiverName: '',
+            pinEntered: '',
+            message: EBIRR_SERVICE_SELECT_MSG,
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdStage('ebirr_service');
+        }, 420);
+        return;
+      }
+
       if (isUssdOrServiceCode(clean)) {
         setDialValue('');
         const bridge = getDialerBridge();
@@ -4123,6 +4188,441 @@ export default function SamsungDialerApp() {
 
     if (!val) return;
     setUssdInput('');
+
+    // ==================== EBIRR *602# USSD FLOW (SEPARATE FROM CBEBIRR *847#) ====================
+    if (ussdStage === 'ebirr_service') {
+      if (val === '1') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_PIN_PROMPT_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_pin');
+        return;
+      }
+      if (['2', '3', '4', '5'].includes(val)) {
+        showUssdAlert('error occurred, please try again later');
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        message: EBIRR_SERVICE_SELECT_MSG,
+        okOnly: false,
+        inputType: 'number',
+      }));
+      return;
+    }
+
+    if (ussdStage === 'ebirr_pin') {
+      if (!verifyEbirrUssdPin(val)) {
+        showUssdAlert('Invalid PIN. Please try again.');
+        return;
+      }
+      setUssdDraft({
+        mode: 'ebirr',
+        target: '',
+        amount: '',
+        receiverName: '',
+        pinEntered: '',
+        message: EBIRR_MAIN_MENU_MSG,
+        okOnly: false,
+        inputType: 'number',
+      });
+      setUssdStage('ebirr_menu');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_menu') {
+      if (val === '1') {
+        showUssdAlert(formatEbirrBalanceAlert());
+        return;
+      }
+      if (val === '2') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'Please Enter Mobile',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_send_mobile');
+        return;
+      }
+      if (val === '3') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'Please enter Agent Id',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_withdraw_agent');
+        return;
+      }
+      if (val === '4') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_PAYMENTS_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_payments');
+        return;
+      }
+      if (val === '5') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_SHOW_TRAN_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_show_tran');
+        return;
+      }
+      if (val === '6') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_MOBILE_CARD_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_mobile_card');
+        return;
+      }
+      if (val === '7') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_ACCOUNT_MGMT_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_acct_mgmt');
+        return;
+      }
+      if (val === '8') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: EBIRR_KAAFIMF_BANK_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('ebirr_kaafi_bank');
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_send_mobile') {
+      const digits = val.replace(/\D/g, '');
+      if (digits.length < 9 || digits.length > 12) {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: 'Invalid input format(length)\nPlease Enter Mobile',
+          okOnly: false,
+          inputType: 'number',
+        }));
+        return;
+      }
+      const resolvedName = resolveEbirrReceiverName(digits, allContacts);
+      setUssdDraft((prev) => ({
+        ...prev,
+        target: digits,
+        receiverName: resolvedName,
+        message: 'Please enter amount',
+        okOnly: false,
+        inputType: 'number',
+      }));
+      setUssdStage('ebirr_send_amount');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_send_amount') {
+      const amtNum = parseFloat(val.replace(/,/g, ''));
+      if (!Number.isFinite(amtNum) || amtNum <= 0) {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: 'Invalid amount\nPlease enter amount',
+          okOnly: false,
+          inputType: 'number',
+        }));
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        amount: val.replace(/,/g, '').trim(),
+        message: formatEbirrSendConfirmMsg(
+          val.replace(/,/g, '').trim(),
+          prev.receiverName || prev.target,
+          prev.target
+        ),
+        okOnly: false,
+        inputType: 'number',
+      }));
+      setUssdStage('ebirr_send_confirm');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_send_confirm') {
+      if (val === '1') {
+        const amtNum = parseFloat(ussdDraft.amount.replace(/,/g, ''));
+        const res = executeEbirrP2pTransfer(ussdDraft.target, amtNum, ussdDraft.receiverName);
+        showUssdAlert(res.message);
+        return;
+      }
+      if (val === '2') {
+        closeUssdSession();
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_withdraw_agent') {
+      showUssdAlert('error occurred, please try again later');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_payments') {
+      if (val === '1') {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: 'Please Enter Merchant Id',
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdStage('ebirr_merchant_id');
+        return;
+      }
+      if (val === '2') {
+        showUssdAlert('error occurred, please try again later');
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_merchant_id') {
+      showUssdAlert('error occurred, please try again later');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_show_tran') {
+      if (val === '1') {
+        showUssdAlert(formatEbirrMiniStatement('last'));
+        return;
+      }
+      if (val === '2') {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: EBIRR_MINI_STATEMENT_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdStage('ebirr_mini_stmt');
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_mini_stmt') {
+      if (val === '1') {
+        showUssdAlert(formatEbirrMiniStatement('last'));
+        return;
+      }
+      if (val === '2') {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: EBIRR_STATEMENT_OF_MSG,
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdStage('ebirr_stmt_of');
+        return;
+      }
+      if (val === '3') {
+        showUssdAlert(formatEbirrMiniStatement('bill'));
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_stmt_of') {
+      if (val === '1') {
+        showUssdAlert(formatEbirrMiniStatement('sent'));
+        return;
+      }
+      if (val === '2') {
+        showUssdAlert(formatEbirrMiniStatement('received'));
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_mobile_card') {
+      showUssdAlert('error occurred, please try again later');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_acct_mgmt') {
+      if (val === '2') {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: EBIRR_LANGUAGE_MENU_MSG,
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdStage('ebirr_language');
+        return;
+      }
+      showUssdAlert('error occurred, please try again later');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_language') {
+      const langName = EBIRR_LANGUAGES[val];
+      if (!langName) {
+        showUssdAlert('Invalid input');
+        return;
+      }
+      try {
+        localStorage.setItem(EBIRR_USSD_LANGUAGE_KEY, langName);
+      } catch {}
+      showUssdAlert(`<-EBIRR-KAAFI- > Language changed to ${langName}`);
+      return;
+    }
+
+    if (ussdStage === 'ebirr_kaafi_bank') {
+      if (val === '4') {
+        setUssdDraft({
+          mode: 'ebirr',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          ebirrBankPage: 1,
+          message: formatEbirrOtherBanksPage(1),
+          okOnly: false,
+          inputType: 'text',
+        });
+        setUssdStage('ebirr_bank_select');
+        return;
+      }
+      if (['1', '2', '3', '5', '6', '7', '8'].includes(val)) {
+        showUssdAlert('Accounts Not found');
+        return;
+      }
+      showUssdAlert('Invalid input');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_bank_select') {
+      const curPage = ussdDraft.ebirrBankPage || 1;
+      if (val === '#') {
+        const nextPage = Math.min(EBIRR_BANK_TOTAL_PAGES, curPage + 1);
+        setUssdDraft((prev) => ({
+          ...prev,
+          ebirrBankPage: nextPage,
+          message: formatEbirrOtherBanksPage(nextPage),
+          okOnly: false,
+          inputType: 'text',
+        }));
+        return;
+      }
+      if (val === '*') {
+        const prevPage = Math.max(1, curPage - 1);
+        setUssdDraft((prev) => ({
+          ...prev,
+          ebirrBankPage: prevPage,
+          message: formatEbirrOtherBanksPage(prevPage),
+          okOnly: false,
+          inputType: 'text',
+        }));
+        return;
+      }
+      const chosenNum = parseInt(val, 10);
+      const bankName = getEbirrBankByNumber(chosenNum);
+      if (!bankName) {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: formatEbirrOtherBanksPage(curPage),
+          okOnly: false,
+          inputType: 'text',
+        }));
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        subLabel: bankName,
+        target: '',
+        message: 'Please Enter beneficiary account',
+        okOnly: false,
+        inputType: 'text',
+      }));
+      setUssdStage('ebirr_bank_account');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_bank_account') {
+      const bankName = ussdDraft.subLabel || '';
+      if (!isValidEbirrBeneficiaryAccount(bankName, val)) {
+        setUssdDraft((prev) => ({
+          ...prev,
+          message: 'Invalid input format(length)\nPlease Enter beneficiary account',
+          okOnly: false,
+          inputType: 'text',
+        }));
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        target: val.replace(/[\s-]/g, ''),
+        message: 'Please comment',
+        okOnly: false,
+        inputType: 'text',
+      }));
+      setUssdStage('ebirr_bank_comment');
+      return;
+    }
+
+    if (ussdStage === 'ebirr_bank_comment') {
+      showUssdAlert('error occurred, please try again later');
+      return;
+    }
 
     const bankPage1Msg = `Select Bank\n${DIALER_BANK_PAGES.page1.map((b) => `${b.num} ${b.label}`).join('\n')}\n8 Next`;
     const bankPage2Msg = `${DIALER_BANK_PAGES.page2.map((b) => `${b.num} ${b.label}`).join('\n')}\n7 Next\n* Back`;

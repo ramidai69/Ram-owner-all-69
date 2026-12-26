@@ -12,7 +12,7 @@ const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramidai69/Ram-
 const GITHUB_API_META_URL =
   'https://api.github.com/repos/ramidai69/Ram-owner-all-69/contents/public/apk-version.json?ref=main';
 
-type ApkAppKey = 'cbebirr' | 'dashen' | 'dialer' | 'support' | 'ram-control' | 'downloader';
+type ApkAppKey = 'cbebirr' | 'dashen' | 'ebirr' | 'dialer' | 'support' | 'ram-control' | 'downloader';
 
 interface ApkMetaConfig {
   filename: string;
@@ -20,6 +20,7 @@ interface ApkMetaConfig {
   codeField:
     | 'cbeVersionCode'
     | 'dashenVersionCode'
+    | 'ebirrVersionCode'
     | 'dialerVersionCode'
     | 'supportVersionCode'
     | 'ramControlVersionCode'
@@ -29,6 +30,7 @@ interface ApkMetaConfig {
 const APK_APP_CONFIG: Record<ApkAppKey, ApkMetaConfig> = {
   cbebirr: { filename: 'cbebirr-plus.apk', downloadPath: '/download/cbebirr', codeField: 'cbeVersionCode' },
   dashen: { filename: 'dashen-superapp.apk', downloadPath: '/download/dashen', codeField: 'dashenVersionCode' },
+  ebirr: { filename: 'ebirr.apk', downloadPath: '/download/ebirr', codeField: 'ebirrVersionCode' },
   dialer: { filename: 'SamsungDialer.apk', downloadPath: '/download/dialer', codeField: 'dialerVersionCode' },
   support: { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
   'ram-control': { filename: 'RamControl.apk', downloadPath: '/download/ram-control', codeField: 'ramControlVersionCode' },
@@ -47,6 +49,7 @@ interface RemoteApkMeta {
   runNumber?: number | null;
   cbeVersionCode?: number;
   dashenVersionCode?: number;
+  ebirrVersionCode?: number;
   dialerVersionCode?: number;
   supportVersionCode?: number;
   ramControlVersionCode?: number;
@@ -96,6 +99,7 @@ function inferAppKeyFromPath(): ApkAppKey {
   if (typeof window === 'undefined') return 'cbebirr';
   const p = (window.location.pathname || '').toLowerCase();
   if (p.startsWith('/dashen')) return 'dashen';
+  if (p.startsWith('/ebirr')) return 'ebirr';
   if (p.startsWith('/dialer')) return 'dialer';
   if (p.startsWith('/support')) return 'support';
   if (p.startsWith('/ram-control')) return 'ram-control';

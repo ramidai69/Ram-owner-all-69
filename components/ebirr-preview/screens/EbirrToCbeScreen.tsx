@@ -1,0 +1,512 @@
+'use client';
+import { useRef, useState, type FormEvent } from 'react';
+import { AccountLabelMask } from '../components/AccountLabelMask';
+import { BankConfirmDialog } from '../components/BankConfirmDialog';
+import { EbirrLoaderOverlay } from '../components/EbirrLoader';
+import { EbirrStatusModal, type EbirrStatusVariant } from '../components/EbirrStatusModal';
+import {
+  ButtonLabelMask,
+  HeaderTitleMask,
+  TextLabelMask,
+} from '../components/LiveTextMasks';
+import {
+  HotspotButton,
+  PngSlice,
+  toSliceRectStyle,
+  uCalc,
+  type SliceRect,
+} from '../components/PngSlice';
+import { useLanguage } from '../context/LanguageContext';
+import { useUserProfile } from '../context/UserProfileContext';
+
+const CBE_PNG = '/ebirr-assets/aistudio/image_ab394a7d.png';
+const NATURAL_W = 720;
+const NATURAL_H = 1529;
+
+const HEADER_SLICE_TOP = 0;
+const HEADER_SLICE_HEIGHT = 98;
+const FORM_SLICE_TOP = 98;
+const FORM_SLICE_HEIGHT = 882; // 98..980
+
+const BACK_BUTTON_RECT: SliceRect = { x: 0, y: 0, w: 112, h: 98 };
+const ACCOUNT_TRIGGER_RECT: SliceRect = { x: 26, y: 158, w: 668, h: 86 };
+const ACCOUNT_POPUP_RECT: SliceRect = { x: 26, y: 162, w: 668, h: 88 };
+
+const CONTACT_HOTSPOT_RECT: SliceRect = { x: 618, y: 267, w: 78, h: 68 };
+const VERIFY_BTN_RECT: SliceRect = { x: 57, y: 417, w: 605, h: 83 };
+const SUBMIT_BTN_RECT: SliceRect = { x: 57, y: 853, w: 605, h: 83 };
+
+interface FloatingFieldProps {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  coverRect: SliceRect;
+  labelRect: SliceRect;
+  inputRect: SliceRect;
+  type?: 'text' | 'tel';
+  inputMode?: 'text' | 'numeric' | 'decimal';
+  error?: string | null;
+}
+
+function FloatingField({
+  label,
+  value,
+  onChange,
+  coverRect,
+  labelRect,
+  inputRect,
+  type = 'text',
+  inputMode = 'text',
+  error,
+}: FloatingFieldProps) {
+  const [focused, setFocused] = useState(false);
+  const showFloating = focused || value.length > 0;
+  const hasError = Boolean(error);
+  const underlineColor = hasError ? '#dc3516' : focused ? '#3fa151' : undefined;
+
+  return (
+    <>
+      <div
+        className="pointer-events-none"
+        style={{
+          ...toSliceRectStyle(coverRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+          backgroundColor: '#ffffff',
+        }}
+      />
+      {showFloating && (
+        <span
+          className="pointer-events-none flex items-center whitespace-nowrap font-normal leading-none"
+          style={{
+            ...toSliceRectStyle(labelRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+            color: hasError ? '#dc3516' : focused ? '#3fa151' : '#969696',
+            fontSize: uCalc(2.7),
+          }}
+        >
+          {label}
+        </span>
+      )}
+      <input
+        type={type}
+        inputMode={inputMode}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder={showFloating ? '' : label}
+        aria-label={label}
+        className="border-0 bg-transparent p-0 font-normal outline-none placeholder:text-[#969696]"
+        style={{
+          ...toSliceRectStyle(inputRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+          color: '#111111',
+          caretColor: hasError ? '#dc3516' : '#3fa151',
+          fontSize: uCalc(3.8),
+          lineHeight: 1.2,
+        }}
+      />
+      {underlineColor && (
+        <div
+          className="pointer-events-none"
+          style={{
+            ...toSliceRectStyle(
+              { x: coverRect.x, y: inputRect.y + inputRect.h + 1, w: coverRect.w, h: 3 },
+              NATURAL_W,
+              FORM_SLICE_TOP,
+              FORM_SLICE_HEIGHT,
+            ),
+            backgroundColor: underlineColor,
+          }}
+        />
+      )}
+      {hasError && (
+        <span
+          className="pointer-events-none flex items-center whitespace-nowrap font-bold leading-none"
+          style={{
+            ...toSliceRectStyle(
+              { x: inputRect.x, y: inputRect.y + inputRect.h + 14, w: inputRect.w, h: 28 },
+              NATURAL_W,
+              FORM_SLICE_TOP,
+              FORM_SLICE_HEIGHT,
+            ),
+            color: '#dc3516',
+            fontSize: uCalc(2.55),
+          }}
+        >
+          {error}
+        </span>
+      )}
+    </>
+  );
+}
+
+export interface CbeTransferPayload {
+  account: string;
+  beneficiaryAccountNumber: string;
+  beneficiaryName: string;
+  amount: string;
+  description: string;
+}
+
+interface EbirrToCbeScreenProps {
+  onBack: () => void;
+  onSubmit?: (payload: CbeTransferPayload) => void;
+}
+
+export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
+  const { accountLabel, profile, findReceiverByAccount } = useUserProfile();
+  const { t } = useLanguage();
+  const accounts = [accountLabel];
+  const selectedAccount = accountLabel;
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountNumber, setAccountNumber] = useState('');
+  const [beneficiaryName, setBeneficiaryName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [descError, setDescError] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [statusModal, setStatusModal] = useState<{
+    variant: EbirrStatusVariant;
+    message: string;
+  } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const sendTimerRef = useRef<number | null>(null);
+
+  const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
+
+  const triggerToast = (message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2000);
+  };
+
+  const handleVerify = () => {
+    if (isOffline()) {
+      setStatusModal({ variant: 'error', message: t.serverErrorMsg });
+      return;
+    }
+    const query = accountNumber.trim();
+    if (!query) {
+      triggerToast(t.beneficiaryAccountNumber);
+      return;
+    }
+    setIsSending(true);
+    if (sendTimerRef.current !== null) {
+      window.clearTimeout(sendTimerRef.current);
+    }
+    sendTimerRef.current = window.setTimeout(() => {
+      setIsSending(false);
+      sendTimerRef.current = null;
+      const matched = findReceiverByAccount(query);
+      if (matched) {
+        setBeneficiaryName(matched.name);
+      } else {
+        setBeneficiaryName('');
+        triggerToast(t.receiverNotFound);
+      }
+    }, 580);
+  };
+
+  const handleSubmit = (e?: FormEvent) => {
+    if (e) e.preventDefault();
+    if (isOffline()) {
+      setStatusModal({ variant: 'error', message: t.serverErrorMsg });
+      return;
+    }
+    if (!accountNumber.trim()) {
+      triggerToast(t.beneficiaryAccountNumber);
+      return;
+    }
+    if (!amount.trim()) {
+      triggerToast(t.enterAmount);
+      return;
+    }
+    if (!description.trim()) {
+      setDescError(true);
+      return;
+    }
+    setDescError(false);
+    const numAmount = parseFloat(amount.trim());
+    if (!Number.isFinite(numAmount) || numAmount <= 5) {
+      setStatusModal({ variant: 'alert', message: t.minAmountAlert });
+      return;
+    }
+    setShowConfirm(true);
+  };
+
+  const handleConfirmSend = () => {
+    setShowConfirm(false);
+    if (isOffline()) {
+      setStatusModal({ variant: 'error', message: t.serverErrorMsg });
+      return;
+    }
+    setIsSending(true);
+    const payload: CbeTransferPayload = {
+      account: selectedAccount,
+      beneficiaryAccountNumber: accountNumber.trim(),
+      beneficiaryName: beneficiaryName.trim(),
+      amount: amount.trim(),
+      description: description.trim(),
+    };
+    if (sendTimerRef.current !== null) {
+      window.clearTimeout(sendTimerRef.current);
+    }
+    sendTimerRef.current = window.setTimeout(() => {
+      setIsSending(false);
+      sendTimerRef.current = null;
+      if (onSubmit) {
+        onSubmit(payload);
+      } else {
+        setAmount('');
+        setDescription('');
+        setDescError(false);
+        triggerToast(t.submitted);
+      }
+    }, 1100);
+  };
+
+  const displayCurrency = profile.currency.trim() || 'ETB';
+  const displayReceiver = beneficiaryName.trim() || accountNumber.trim();
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="relative flex h-full w-full flex-col overflow-hidden"
+      style={{ backgroundColor: '#ffffff' }}
+      noValidate
+    >
+      <PngSlice
+        src={CBE_PNG}
+        alt="Ebirr To CBE Bank Header"
+        naturalWidth={NATURAL_W}
+        naturalHeight={NATURAL_H}
+        sliceTop={HEADER_SLICE_TOP}
+        sliceHeight={HEADER_SLICE_HEIGHT}
+        backgroundColor="#3fa151"
+      >
+        <HeaderTitleMask title={t.ebirrToCbe} />
+        <HotspotButton
+          rect={BACK_BUTTON_RECT}
+          naturalWidth={NATURAL_W}
+          sliceTop={HEADER_SLICE_TOP}
+          sliceHeight={HEADER_SLICE_HEIGHT}
+          aria-label="Back to Home"
+          onClick={onBack}
+        />
+      </PngSlice>
+
+      <div
+        className="app-scroll-region no-scrollbar relative w-full"
+        style={{ backgroundColor: '#ffffff' }}
+      >
+        <PngSlice
+          src={CBE_PNG}
+          alt="Ebirr To CBE Bank Form"
+          naturalWidth={NATURAL_W}
+          naturalHeight={NATURAL_H}
+          sliceTop={FORM_SLICE_TOP}
+          sliceHeight={FORM_SLICE_HEIGHT}
+          backgroundColor="#ffffff"
+        >
+          <TextLabelMask
+            text={t.ebirrAccount}
+            rect={{ x: 22, y: 116, w: 380, h: 36 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            color="#000000"
+            fontSizeU={3.15}
+            fontWeight={700}
+            paddingLeftU={0.5}
+          />
+          <AccountLabelMask
+            rect={{ x: 35, y: 180, w: 600, h: 48 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+          <HotspotButton
+            rect={ACCOUNT_TRIGGER_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={`Selected account ${selectedAccount}`}
+            aria-expanded={accountOpen}
+            onClick={() => setAccountOpen((prev) => !prev)}
+          />
+
+          <FloatingField
+            label={t.beneficiaryAccountNumber}
+            type="tel"
+            inputMode="numeric"
+            value={accountNumber}
+            onChange={(val) => setAccountNumber(val.replace(/[^\d]/g, ''))}
+            coverRect={{ x: 26, y: 273, w: 590, h: 63 }}
+            labelRect={{ x: 28, y: 271, w: 460, h: 24 }}
+            inputRect={{ x: 28, y: 297, w: 586, h: 39 }}
+          />
+
+          <HotspotButton
+            rect={CONTACT_HOTSPOT_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label="Select beneficiary contact"
+            onClick={() => triggerToast('Contacts')}
+          />
+
+          <ButtonLabelMask
+            label={t.verifyBeneficiary}
+            rect={{ x: 70, y: 426, w: 579, h: 65 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+          <HotspotButton
+            rect={VERIFY_BTN_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={t.verifyBeneficiary}
+            onClick={handleVerify}
+            style={{ borderRadius: uCalc(1.6) }}
+          />
+
+          <FloatingField
+            label={t.beneficiaryName}
+            value={beneficiaryName}
+            onChange={setBeneficiaryName}
+            coverRect={{ x: 26, y: 541, w: 666, h: 63 }}
+            labelRect={{ x: 28, y: 539, w: 420, h: 24 }}
+            inputRect={{ x: 28, y: 565, w: 662, h: 39 }}
+          />
+
+          <FloatingField
+            label={t.amount}
+            inputMode="decimal"
+            value={amount}
+            onChange={(val) => setAmount(val.replace(/[^\d.]/g, ''))}
+            coverRect={{ x: 26, y: 625, w: 666, h: 63 }}
+            labelRect={{ x: 28, y: 623, w: 320, h: 24 }}
+            inputRect={{ x: 28, y: 649, w: 662, h: 39 }}
+          />
+
+          <FloatingField
+            label={t.description}
+            value={description}
+            onChange={(val) => {
+              setDescription(val);
+              if (descError && val.trim().length > 0) {
+                setDescError(false);
+              }
+            }}
+            coverRect={{ x: 26, y: 737, w: 666, h: 63 }}
+            labelRect={{ x: 28, y: 735, w: 320, h: 24 }}
+            inputRect={{ x: 28, y: 761, w: 662, h: 39 }}
+            error={descError ? t.fieldRequired : null}
+          />
+
+          <ButtonLabelMask
+            label={t.submit}
+            rect={{ x: 70, y: 862, w: 579, h: 65 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+          <HotspotButton
+            type="submit"
+            rect={SUBMIT_BTN_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={t.submit}
+            style={{ borderRadius: uCalc(1.6) }}
+          />
+
+          {accountOpen && (
+            <>
+              <div
+                className="fixed inset-0"
+                style={{ zIndex: 20, backgroundColor: 'transparent' }}
+                onClick={() => setAccountOpen(false)}
+              />
+              <div
+                className="overflow-hidden rounded-sm"
+                style={{
+                  ...toSliceRectStyle(
+                    ACCOUNT_POPUP_RECT,
+                    NATURAL_W,
+                    FORM_SLICE_TOP,
+                    FORM_SLICE_HEIGHT,
+                  ),
+                  zIndex: 21,
+                  backgroundColor: '#fafafa',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.1)',
+                }}
+              >
+                {accounts.map((acct) => (
+                  <button
+                    key={acct}
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen(false);
+                    }}
+                    className="flex h-full w-full cursor-pointer items-center border-0 bg-transparent text-left font-bold transition-colors active:bg-gray-200 focus:outline-none"
+                    style={{
+                      paddingLeft: uCalc(3.2),
+                      paddingRight: uCalc(3.2),
+                      color: '#000000',
+                      fontSize: uCalc(3.4),
+                    }}
+                  >
+                    {acct}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </PngSlice>
+      </div>
+
+      <BankConfirmDialog
+        visible={showConfirm}
+        currency={displayCurrency}
+        amount={amount.trim()}
+        receiverName={displayReceiver}
+        accountNumber={accountNumber.trim()}
+        bankName="CBE"
+        onCancel={() => setShowConfirm(false)}
+        onConfirm={handleConfirmSend}
+      />
+
+      <EbirrStatusModal
+        visible={Boolean(statusModal)}
+        variant={statusModal?.variant ?? 'alert'}
+        message={statusModal?.message ?? ''}
+        onClose={() => setStatusModal(null)}
+      />
+
+      <EbirrLoaderOverlay visible={isSending} />
+
+      {toast && (
+        <div
+          className="pointer-events-none absolute inset-x-0 flex justify-center"
+          style={{ bottom: uCalc(10), zIndex: 50 }}
+        >
+          <div
+            className="rounded-lg px-4 py-2 font-medium"
+            style={{
+              backgroundColor: 'rgba(17, 24, 39, 0.88)',
+              color: '#ffffff',
+              fontSize: uCalc(3.2),
+            }}
+          >
+            {toast}
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}

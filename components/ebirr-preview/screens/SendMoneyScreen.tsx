@@ -1,0 +1,534 @@
+'use client';
+import { useRef, useState, type FormEvent } from 'react';
+import { AccountLabelMask } from '../components/AccountLabelMask';
+import { ConfirmTransferDialog } from '../components/ConfirmTransferDialog';
+import { EbirrLoaderOverlay } from '../components/EbirrLoader';
+import { EbirrStatusModal } from '../components/EbirrStatusModal';
+import {
+  ButtonLabelMask,
+  HeaderTitleMask,
+  TextLabelMask,
+} from '../components/LiveTextMasks';
+import {
+  HotspotButton,
+  PngSlice,
+  toSliceRectStyle,
+  uCalc,
+  type SliceRect,
+} from '../components/PngSlice';
+import { useLanguage } from '../context/LanguageContext';
+import { useUserProfile } from '../context/UserProfileContext';
+import {
+  isEbirrNativeApk,
+  notifyEbirrTxSubmitted,
+  requestEbirrVerifyReceiver,
+} from '../../ebirr/ebirr-bridge';
+import { getUssdPin } from '../utils/pinStorage';
+
+const SEND_MONEY_PNG = '/ebirr-assets/aistudio/Screenshot_20261224-165851_Ebirr_5ad2708b.png';
+const NATURAL_W = 720;
+const NATURAL_H = 1529;
+
+const HEADER_SLICE_TOP = 0;
+const HEADER_SLICE_HEIGHT = 98;
+const FORM_SLICE_TOP = 98;
+const FORM_SLICE_HEIGHT = 820; // 98..918 (covers all form fields + Submit button + bottom spacing)
+
+const BACK_BUTTON_RECT: SliceRect = { x: 0, y: 0, w: 112, h: 98 };
+const ACCOUNT_TRIGGER_RECT: SliceRect = { x: 21, y: 155, w: 677, h: 86 };
+const ACCOUNT_POPUP_RECT: SliceRect = { x: 21, y: 158, w: 677, h: 90 };
+
+const CONTACT_HOTSPOT_RECT: SliceRect = { x: 566, y: 262, w: 72, h: 68 };
+const QR_HOTSPOT_RECT: SliceRect = { x: 642, y: 262, w: 68, h: 68 };
+const VERIFY_BTN_RECT: SliceRect = { x: 132, y: 371, w: 454, h: 79 };
+const SUBMIT_BTN_RECT: SliceRect = { x: 132, y: 798, w: 454, h: 79 };
+
+interface FloatingFieldProps {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  coverRect: SliceRect;
+  labelRect: SliceRect;
+  inputRect: SliceRect;
+  type?: 'text' | 'tel';
+  inputMode?: 'text' | 'numeric' | 'decimal';
+  ariaLabel?: string;
+}
+
+function FloatingField({
+  label,
+  value,
+  onChange,
+  coverRect,
+  labelRect,
+  inputRect,
+  type = 'text',
+  inputMode = 'text',
+  ariaLabel,
+}: FloatingFieldProps) {
+  const [focused, setFocused] = useState(false);
+  const showFloating = focused || value.length > 0;
+
+  return (
+    <>
+      <div
+        className="pointer-events-none"
+        style={{
+          ...toSliceRectStyle(coverRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+          backgroundColor: '#ffffff',
+        }}
+      />
+      {showFloating && (
+        <span
+          className="pointer-events-none flex items-center whitespace-nowrap font-normal leading-none"
+          style={{
+            ...toSliceRectStyle(labelRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+            color: focused ? '#3fa151' : '#969696',
+            fontSize: uCalc(2.7),
+          }}
+        >
+          {label}
+        </span>
+      )}
+      <input
+        type={type}
+        inputMode={inputMode}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder={showFloating ? '' : label}
+        aria-label={ariaLabel ?? label}
+        className="border-0 bg-transparent p-0 font-normal outline-none placeholder:text-[#969696]"
+        style={{
+          ...toSliceRectStyle(inputRect, NATURAL_W, FORM_SLICE_TOP, FORM_SLICE_HEIGHT),
+          color: '#111111',
+          caretColor: '#3fa151',
+          fontSize: uCalc(3.8),
+          lineHeight: 1.2,
+        }}
+      />
+    </>
+  );
+}
+
+export interface SendMoneyPayload {
+  account: string;
+  receiverMobile: string;
+  receiverName: string;
+  amount: string;
+  description: string;
+}
+
+interface SendMoneyScreenProps {
+  onBack: () => void;
+  onScanPay?: () => void;
+  onSubmit?: (payload: SendMoneyPayload) => void;
+}
+
+export function SendMoneyScreen({
+  onBack,
+  onScanPay,
+  onSubmit,
+}: SendMoneyScreenProps) {
+  const { accountLabel, profile, findReceiverByAccount } = useUserProfile();
+  const { t } = useLanguage();
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const selectedAccount = accountLabel;
+  const accounts = [accountLabel];
+  const [receiverMobile, setReceiverMobile] = useState('');
+  const [receiverName, setReceiverName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [serverError, setServerError] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const sendTimerRef = useRef<number | null>(null);
+
+  const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
+
+  const triggerToast = (message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2000);
+  };
+
+  const handleVerifyReceiver = () => {
+    if (isOffline()) {
+      setServerError(true);
+      return;
+    }
+    const query = receiverMobile.trim();
+    if (!query) {
+      triggerToast(t.receiverMobile);
+      return;
+    }
+    setIsSending(true);
+    if (sendTimerRef.current !== null) {
+      window.clearTimeout(sendTimerRef.current);
+      sendTimerRef.current = null;
+    }
+
+    if (isEbirrNativeApk()) {
+      void requestEbirrVerifyReceiver(query, getUssdPin()).then((res) => {
+        setIsSending(false);
+        if (res.ok && res.receiverName) {
+          setReceiverName(res.receiverName);
+          return;
+        }
+        if (res.reason === 'ussd_not_configured' || res.reason === 'not_native') {
+          const matched = findReceiverByAccount(query);
+          if (matched) {
+            setReceiverName(matched.name);
+          } else {
+            setReceiverName('');
+            triggerToast(t.receiverNotFound);
+          }
+          return;
+        }
+        if (res.reason === 'cancelled') {
+          triggerToast('Cancelled');
+          return;
+        }
+        setReceiverName('');
+        if (res.reason && res.reason !== 'timeout' && res.reason !== 'error') {
+          triggerToast(res.reason);
+        } else {
+          setServerError(true);
+        }
+      });
+      return;
+    }
+
+    sendTimerRef.current = window.setTimeout(() => {
+      setIsSending(false);
+      sendTimerRef.current = null;
+      const matched = findReceiverByAccount(query);
+      if (matched) {
+        setReceiverName(matched.name);
+      } else {
+        setReceiverName('');
+        triggerToast(t.receiverNotFound);
+      }
+    }, 580);
+  };
+
+  const handleFormSubmit = (e?: FormEvent) => {
+    if (e) {
+      e.preventDefault();
+    }
+    if (isOffline()) {
+      setServerError(true);
+      return;
+    }
+    if (!receiverMobile.trim()) {
+      triggerToast(t.receiverMobile);
+      return;
+    }
+    if (!amount.trim()) {
+      triggerToast(t.enterAmount);
+      return;
+    }
+    setShowConfirm(true);
+  };
+
+  const handleConfirmSend = () => {
+    setShowConfirm(false);
+    if (isOffline()) {
+      setServerError(true);
+      return;
+    }
+    setIsSending(true);
+    const payload: SendMoneyPayload = {
+      account: selectedAccount,
+      receiverMobile: receiverMobile.trim(),
+      receiverName: receiverName.trim(),
+      amount: amount.trim(),
+      description: description.trim(),
+    };
+    notifyEbirrTxSubmitted(payload);
+    if (sendTimerRef.current !== null) {
+      window.clearTimeout(sendTimerRef.current);
+    }
+    sendTimerRef.current = window.setTimeout(() => {
+      setIsSending(false);
+      sendTimerRef.current = null;
+      if (onSubmit) {
+        onSubmit(payload);
+      } else {
+        setAmount('');
+        setDescription('');
+        triggerToast(t.submitted);
+      }
+    }, 1100);
+  };
+
+  const displayCurrency = profile.currency.trim() || 'ETB';
+  const displayReceiver = receiverName.trim() || receiverMobile.trim();
+
+  return (
+    <form
+      onSubmit={handleFormSubmit}
+      className="relative flex h-full w-full flex-col overflow-hidden"
+      style={{ backgroundColor: '#ffffff' }}
+      noValidate
+    >
+      {/* Fixed green header slice with back arrow */}
+      <PngSlice
+        src={SEND_MONEY_PNG}
+        alt="Send Money Header"
+        naturalWidth={NATURAL_W}
+        naturalHeight={NATURAL_H}
+        sliceTop={HEADER_SLICE_TOP}
+        sliceHeight={HEADER_SLICE_HEIGHT}
+        backgroundColor="#3fa151"
+      >
+        <HeaderTitleMask title={t.sendMoney} />
+        <HotspotButton
+          rect={BACK_BUTTON_RECT}
+          naturalWidth={NATURAL_W}
+          sliceTop={HEADER_SLICE_TOP}
+          sliceHeight={HEADER_SLICE_HEIGHT}
+          aria-label="Back to Home"
+          onClick={onBack}
+        />
+      </PngSlice>
+
+      {/* Scrollable form slice (aspect-safe) + white flex fill below */}
+      <div
+        className="app-scroll-region no-scrollbar relative w-full"
+        style={{ backgroundColor: '#ffffff' }}
+      >
+        <PngSlice
+          src={SEND_MONEY_PNG}
+          alt="Send Money Form"
+          naturalWidth={NATURAL_W}
+          naturalHeight={NATURAL_H}
+          sliceTop={FORM_SLICE_TOP}
+          sliceHeight={FORM_SLICE_HEIGHT}
+          backgroundColor="#ffffff"
+        >
+          <TextLabelMask
+            text={t.selectAccount}
+            rect={{ x: 18, y: 112, w: 380, h: 36 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            color="#000000"
+            fontSizeU={3.15}
+            fontWeight={700}
+            paddingLeftU={0.5}
+          />
+          {/* Dynamic account label mask when customized */}
+          <AccountLabelMask
+            rect={{ x: 30, y: 176, w: 600, h: 48 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+
+          {/* Account dropdown trigger */}
+          <HotspotButton
+            rect={ACCOUNT_TRIGGER_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={`Selected account ${selectedAccount}`}
+            aria-expanded={dropdownOpen}
+            onClick={() => setDropdownOpen((prev) => !prev)}
+          />
+
+          {/* Receiver Mobile live input */}
+          <FloatingField
+            label={t.receiverMobile}
+            type="tel"
+            inputMode="numeric"
+            value={receiverMobile}
+            onChange={(val) => setReceiverMobile(val.replace(/[^\d+]/g, ''))}
+            coverRect={{ x: 21, y: 266, w: 540, h: 65 }}
+            labelRect={{ x: 23, y: 264, w: 320, h: 24 }}
+            inputRect={{ x: 23, y: 291, w: 536, h: 40 }}
+          />
+
+          {/* Contacts & QR icon hotspots */}
+          <HotspotButton
+            rect={CONTACT_HOTSPOT_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label="Select contact"
+            onClick={() => triggerToast('Contacts')}
+          />
+          <HotspotButton
+            rect={QR_HOTSPOT_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label="Scan QR"
+            onClick={() => {
+              if (onScanPay) {
+                onScanPay();
+              } else {
+                triggerToast('Scan QR');
+              }
+            }}
+          />
+
+          {/* Verify Receiver button */}
+          <ButtonLabelMask
+            label={t.verifyReceiver}
+            rect={{ x: 145, y: 380, w: 428, h: 61 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+          <HotspotButton
+            rect={VERIFY_BTN_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={t.verifyReceiver}
+            onClick={handleVerifyReceiver}
+            style={{ borderRadius: uCalc(1.6) }}
+          />
+
+          {/* Receiver Name live input */}
+          <FloatingField
+            label={t.receiverName}
+            value={receiverName}
+            onChange={setReceiverName}
+            coverRect={{ x: 21, y: 478, w: 677, h: 64 }}
+            labelRect={{ x: 23, y: 476, w: 320, h: 24 }}
+            inputRect={{ x: 23, y: 503, w: 672, h: 39 }}
+          />
+
+          {/* Amount live input */}
+          <FloatingField
+            label={t.amount}
+            inputMode="decimal"
+            value={amount}
+            onChange={(val) => setAmount(val.replace(/[^\d.]/g, ''))}
+            coverRect={{ x: 21, y: 586, w: 677, h: 64 }}
+            labelRect={{ x: 23, y: 584, w: 280, h: 24 }}
+            inputRect={{ x: 23, y: 611, w: 672, h: 39 }}
+          />
+
+          {/* Description live input */}
+          <FloatingField
+            label={t.description}
+            value={description}
+            onChange={setDescription}
+            coverRect={{ x: 21, y: 694, w: 677, h: 64 }}
+            labelRect={{ x: 23, y: 692, w: 280, h: 24 }}
+            inputRect={{ x: 23, y: 719, w: 672, h: 39 }}
+          />
+
+          {/* Submit button */}
+          <ButtonLabelMask
+            label={t.submit}
+            rect={{ x: 145, y: 807, w: 428, h: 61 }}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+          />
+          <HotspotButton
+            type="submit"
+            rect={SUBMIT_BTN_RECT}
+            naturalWidth={NATURAL_W}
+            sliceTop={FORM_SLICE_TOP}
+            sliceHeight={FORM_SLICE_HEIGHT}
+            aria-label={t.submit}
+            style={{ borderRadius: uCalc(1.6) }}
+          />
+
+          {/* Elevated Account dropdown popup (matches 165854 screenshot) */}
+          {dropdownOpen && (
+            <>
+              <div
+                className="fixed inset-0"
+                style={{ zIndex: 20, backgroundColor: 'transparent' }}
+                onClick={() => setDropdownOpen(false)}
+              />
+              <div
+                className="overflow-hidden rounded-sm"
+                style={{
+                  ...toSliceRectStyle(
+                    ACCOUNT_POPUP_RECT,
+                    NATURAL_W,
+                    FORM_SLICE_TOP,
+                    FORM_SLICE_HEIGHT,
+                  ),
+                  zIndex: 21,
+                  backgroundColor: '#fafafa',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.1)',
+                }}
+              >
+                {accounts.map((acct) => (
+                  <button
+                    key={acct}
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                    }}
+                    className="flex h-full w-full cursor-pointer items-center border-0 bg-transparent text-left font-bold transition-colors active:bg-gray-200 focus:outline-none"
+                    style={{
+                      paddingLeft: uCalc(3.2),
+                      paddingRight: uCalc(3.2),
+                      color: '#000000',
+                      fontSize: uCalc(3.4),
+                    }}
+                  >
+                    {acct}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </PngSlice>
+      </div>
+
+      {/* Amber Confirm dialog matching Screenshot_20261225-154041_Ebirr */}
+      <ConfirmTransferDialog
+        visible={showConfirm}
+        currency={displayCurrency}
+        amount={amount.trim()}
+        receiver={displayReceiver}
+        onCancel={() => setShowConfirm(false)}
+        onConfirm={handleConfirmSend}
+      />
+
+      {/* Authentic Ebirr blue orbiting dots loader */}
+      <EbirrLoaderOverlay visible={isSending} />
+
+      <EbirrStatusModal
+        visible={serverError}
+        variant="error"
+        message={t.serverErrorMsg}
+        onClose={() => setServerError(false)}
+      />
+
+      {/* Subtle in-app toast with solid/rgba fallback */}
+      {toast && (
+        <div
+          className="pointer-events-none absolute inset-x-0 flex justify-center"
+          style={{ bottom: uCalc(10), zIndex: 50 }}
+        >
+          <div
+            className="rounded-lg px-4 py-2 font-medium"
+            style={{
+              backgroundColor: 'rgba(17, 24, 39, 0.88)',
+              color: '#ffffff',
+              fontSize: uCalc(3.2),
+            }}
+          >
+            {toast}
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}

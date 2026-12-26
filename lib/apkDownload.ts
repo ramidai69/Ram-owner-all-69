@@ -12,6 +12,8 @@ export type ApkMeta = {
   cbeApkSize?: number;
   dashenApkSha256?: string;
   dashenApkSize?: number;
+  ebirrApkSha256?: string;
+  ebirrApkSize?: number;
   msgApkSha256?: string;
   msgApkSize?: number;
   ramControlApkSha256?: string;
@@ -26,6 +28,8 @@ export type ApkMeta = {
   cbeVersionName?: string;
   dashenVersionCode?: number;
   dashenVersionName?: string;
+  ebirrVersionCode?: number;
+  ebirrVersionName?: string;
   msgVersionCode?: number;
   msgVersionName?: string;
   ramControlVersionCode?: number;
@@ -38,6 +42,7 @@ export type ApkMeta = {
   downloaderVersionName?: string;
   webStamp?: string;
   dashenStamp?: string;
+  ebirrStamp?: string;
   ramControlStamp?: string;
   dialerStamp?: string;
   supportStamp?: string;
