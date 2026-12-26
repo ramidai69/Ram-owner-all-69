@@ -313,6 +313,13 @@ function AppContent() {
   };
 
   useEffect(() => {
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlBg = htmlEl.style.backgroundColor;
+    const prevBodyBg = bodyEl.style.backgroundColor;
+    htmlEl.style.backgroundColor = '#ffffff';
+    bodyEl.style.backgroundColor = '#ffffff';
+
     preloadAllAppAssets();
     if (!window.location.hash) {
       window.location.replace('#/Login');
@@ -322,7 +329,11 @@ function AppContent() {
       showLoader(240);
     };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      htmlEl.style.backgroundColor = prevHtmlBg;
+      bodyEl.style.backgroundColor = prevBodyBg;
+    };
   }, [showLoader]);
 
   const navigate = (next: AppRoute) => {
@@ -338,7 +349,7 @@ function AppContent() {
 
   return (
       <MobileFrame frameBackgroundColor="#ffffff" outerBackgroundColor="#111111">
-        <div className="relative flex h-full w-full flex-col overflow-hidden">
+        <div className="relative flex h-full w-full flex-col overflow-hidden bg-white">
         {showSplash ? (
           <SplashScreen onFinish={() => setShowSplash(false)} />
         ) : route === 'login' ? (

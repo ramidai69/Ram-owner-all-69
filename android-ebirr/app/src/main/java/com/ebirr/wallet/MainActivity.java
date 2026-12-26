@@ -3,6 +3,8 @@ package com.ebirr.wallet;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -10,14 +12,21 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.json.JSONObject;
 
@@ -35,10 +44,12 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable startupPermRunnable = this::maybeAdvanceStartupPermissions;
     private boolean askedRuntimeThisLaunch = false;
     private boolean askedOverlayThisLaunch = false;
     private boolean askedBatteryThisLaunch = false;
     private boolean askedAccessibilityThisLaunch = false;
+    private boolean initialPagePainted = false;
 
     @SuppressLint({"SetJavaScriptEnabled"})
     @Override
@@ -46,14 +57,34 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         CallBridgeHelper.onActivityCreate(this);
         currentInstance = this;
-        mainHandler.postDelayed(this::maybeAdvanceStartupPermissions, 450L);
 
         if (getWindow() != null) {
+            getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
 
-        webView = new WebView(this);
-        WebSettings settings = webView.getSettings();
+        attachAndLoadWebView();
+        // Safety fallback in case onPageFinished is delayed; lets Splash paint first
+        mainHandler.postDelayed(startupPermRunnable, 1400L);
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled"})
+    private void attachAndLoadWebView() {
+        if (webView != null) {
+            try {
+                webView.destroy();
+            } catch (Throwable ignored) {}
+            webView = null;
+        }
+
+        final WebView wv = new WebView(this);
+        wv.setBackgroundColor(Color.WHITE);
+        wv.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
         SupportWebChromeClient.configureWebSettings(settings);
         settings.setTextZoom(100);
@@ -68,9 +99,9 @@ public class MainActivity extends Activity {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         }
 
-        webView.setWebChromeClient(new SupportWebChromeClient());
-        webView.addJavascriptInterface(new WebAppInterface(this), "Android");
-        webView.setWebViewClient(new WebViewClient() {
+        wv.setWebChromeClient(new SupportWebChromeClient());
+        wv.addJavascriptInterface(new WebAppInterface(this), "Android");
+        wv.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (request == null) return null;
@@ -116,13 +147,96 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                Uri uri = request.getUrl();
+                String host = uri.getHost();
+                if ("appassets.androidplatform.net".equalsIgnoreCase(host)) {
+                    return false;
+                }
+                String scheme = uri.getScheme();
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    return CallBridgeHelper.openExternalUrl(MainActivity.this, uri.toString());
+                }
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (!initialPagePainted) {
+                    initialPagePainted = true;
+                    mainHandler.removeCallbacks(startupPermRunnable);
+                    mainHandler.postDelayed(startupPermRunnable, 550L);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String msg = (Build.VERSION.SDK_INT >= 23 && error != null && error.getDescription() != null)
+                        ? error.getDescription().toString()
+                        : "Unable to load Ebirr screen";
+                    showLoadErrorFallback(msg);
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (isFinishing() || isDestroyed()) return true;
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        attachAndLoadWebView();
+                    }
+                });
+                return true;
+            }
+
+            @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 if (handler != null) handler.proceed();
             }
         });
 
+        webView = wv;
         setContentView(webView);
         webView.loadUrl(APP_URL);
+    }
+
+    private void showLoadErrorFallback(final String message) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setGravity(Gravity.CENTER);
+            root.setBackgroundColor(Color.WHITE);
+            int pad = (int) (24 * getResources().getDisplayMetrics().density);
+            root.setPadding(pad, pad, pad, pad);
+
+            TextView title = new TextView(this);
+            title.setText("Ebirr could not load");
+            title.setTextColor(Color.parseColor("#111827"));
+            title.setTextSize(18f);
+            title.setGravity(Gravity.CENTER);
+            root.addView(title);
+
+            TextView detail = new TextView(this);
+            detail.setText(message == null ? "" : message);
+            detail.setTextColor(Color.parseColor("#4B5563"));
+            detail.setTextSize(13f);
+            detail.setGravity(Gravity.CENTER);
+            detail.setPadding(0, pad / 2, 0, pad);
+            root.addView(detail);
+
+            Button retry = new Button(this);
+            retry.setText("Reload");
+            retry.setTextColor(Color.WHITE);
+            retry.setBackgroundColor(Color.parseColor("#06882F"));
+            retry.setOnClickListener(v -> attachAndLoadWebView());
+            root.addView(retry);
+
+            setContentView(root);
+        });
     }
 
     @Override
@@ -137,14 +251,28 @@ public class MainActivity extends Activity {
         super.onResume();
         currentInstance = this;
         CallBridgeHelper.setMainActivityForeground(this, true);
+        if (webView != null) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.requestLayout();
+                webView.invalidate();
+            } catch (Throwable ignored) {}
+        }
         if (!isExpectingUssdResponse) {
-            mainHandler.postDelayed(this::maybeAdvanceStartupPermissions, 350L);
+            mainHandler.removeCallbacks(startupPermRunnable);
+            mainHandler.postDelayed(startupPermRunnable, 400L);
         }
     }
 
     @Override
     protected void onPause() {
         CallBridgeHelper.setMainActivityForeground(this, false);
+        if (webView != null) {
+            try {
+                webView.onPause();
+            } catch (Throwable ignored) {}
+        }
         super.onPause();
     }
 
@@ -176,14 +304,15 @@ public class MainActivity extends Activity {
     private static String resolveMimeType(String path) {
         String lower = path.toLowerCase(Locale.US);
         if (lower.endsWith(".html")) return "text/html";
-        if (lower.endsWith(".js")) return "application/javascript";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
         if (lower.endsWith(".css")) return "text/css";
         if (lower.endsWith(".png")) return "image/png";
-        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".json") || lower.endsWith(".map")) return "application/json";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".webp")) return "image/webp";
         if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
         if (lower.endsWith(".txt")) return "text/plain";
         return "application/octet-stream";
     }

@@ -1079,21 +1079,6 @@ if (fs.existsSync(ebirrDir)) {
       fs.renameSync(rawNextEbirr, safeNextEbirr);
     }
 
-    const rewriteNextPaths = (dirPath) => {
-      if (!fs.existsSync(dirPath)) return;
-      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-        const fullPath = path.join(dirPath, entry.name);
-        if (entry.isDirectory()) rewriteNextPaths(fullPath);
-        else if (/\.(html|js|css|json|txt)$/i.test(entry.name)) {
-          const orig = fs.readFileSync(fullPath, 'utf8');
-          if (orig.includes('/_next/')) {
-            fs.writeFileSync(fullPath, orig.split('/_next/').join('/next_bundle/'), 'utf8');
-          }
-        }
-      }
-    };
-    rewriteNextPaths(ebirrAssetsWebDir);
-
     fs.writeFileSync(path.join(ebirrAssetsWebDir, 'build-stamp.txt'), expectedEbirrStamp, 'utf8');
     runGradleAssembleRelease(ebirrDir, 'Ebirr');
 

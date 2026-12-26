@@ -2,5 +2,7 @@
 <resources>
     <style name="Theme.EbirrWallet" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">#FF3FA151</item>
+        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:colorBackground">#FFFFFFFF</item>
     </style>
 </resources>
