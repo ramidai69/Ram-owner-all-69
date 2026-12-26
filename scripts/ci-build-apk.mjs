@@ -290,6 +290,7 @@ const ensureStaticWebExport = () => {
     path.join(webStageDir, 'app', 'download', 'apk'),
     path.join(webStageDir, 'app', 'download', 'cbebirr'),
     path.join(webStageDir, 'app', 'download', 'dashen'),
+    path.join(webStageDir, 'app', 'download', 'ebirr'),
     path.join(webStageDir, 'app', 'download', 'messages'),
     path.join(webStageDir, 'app', 'download', 'ram-control'),
     path.join(webStageDir, 'app', 'download', 'dialer'),
