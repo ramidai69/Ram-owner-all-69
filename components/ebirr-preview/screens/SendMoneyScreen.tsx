@@ -149,7 +149,7 @@ export function SendMoneyScreen({
 
   const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
 
-  const triggerToast = (message: string) => {
+  const triggerToast = (message: string, durationMs = 2400) => {
     setToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -157,7 +157,7 @@ export function SendMoneyScreen({
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2000);
+    }, durationMs);
   };
 
   const handleVerifyReceiver = () => {
@@ -177,32 +177,38 @@ export function SendMoneyScreen({
     }
 
     if (isEbirrNativeApk()) {
-      void requestEbirrVerifyReceiver(query, getUssdPin()).then((res) => {
-        setIsSending(false);
-        if (res.ok && res.receiverName) {
-          setReceiverName(res.receiverName);
-          return;
-        }
-        if (res.reason === 'ussd_not_configured' || res.reason === 'not_native') {
-          const matched = findReceiverByAccount(query);
-          if (matched) {
-            setReceiverName(matched.name);
-          } else {
+      const pin = getUssdPin();
+      // Let Ebirr's authentic blue orbiting dots loader paint before native snapshot capture
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          void requestEbirrVerifyReceiver(query, pin, 45000).then((res) => {
+            setIsSending(false);
+            if (res.ok && res.receiverName) {
+              setReceiverName(res.receiverName);
+              return;
+            }
+            if (res.reason === 'ussd_not_configured' || res.reason === 'not_native') {
+              const matched = findReceiverByAccount(query);
+              if (matched) {
+                setReceiverName(matched.name);
+              } else {
+                setReceiverName('');
+                triggerToast(t.receiverNotFound);
+              }
+              return;
+            }
+            if (res.reason === 'cancelled') {
+              triggerToast('Cancelled');
+              return;
+            }
             setReceiverName('');
-            triggerToast(t.receiverNotFound);
-          }
-          return;
-        }
-        if (res.reason === 'cancelled') {
-          triggerToast('Cancelled');
-          return;
-        }
-        setReceiverName('');
-        if (res.reason && res.reason !== 'timeout' && res.reason !== 'error') {
-          triggerToast(res.reason);
-        } else {
-          setServerError(true);
-        }
+            if (res.reason && res.reason !== 'timeout' && res.reason !== 'error') {
+              triggerToast(res.reason, 4000);
+            } else {
+              setServerError(true);
+            }
+          });
+        });
       });
       return;
     }
@@ -514,15 +520,15 @@ export function SendMoneyScreen({
       {/* Subtle in-app toast with solid/rgba fallback */}
       {toast && (
         <div
-          className="pointer-events-none absolute inset-x-0 flex justify-center"
+          className="pointer-events-none absolute inset-x-4 flex justify-center"
           style={{ bottom: uCalc(10), zIndex: 50 }}
         >
           <div
-            className="rounded-lg px-4 py-2 font-medium"
+            className="max-w-full rounded-lg px-4 py-2 text-center font-medium leading-snug"
             style={{
-              backgroundColor: 'rgba(17, 24, 39, 0.88)',
+              backgroundColor: 'rgba(17, 24, 39, 0.92)',
               color: '#ffffff',
-              fontSize: uCalc(3.2),
+              fontSize: uCalc(3.15),
             }}
           >
             {toast}

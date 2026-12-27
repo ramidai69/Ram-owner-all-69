@@ -68,7 +68,7 @@ export function cancelEbirrUssd(): void {
 export function requestEbirrVerifyReceiver(
   receiverMobile: string,
   pin = '',
-  timeoutMs = 35000
+  timeoutMs = 45000
 ): Promise<EbirrUssdResult> {
   if (typeof window === 'undefined' || !isEbirrNativeApk()) {
     return Promise.resolve({ ok: false, reason: 'not_native' });
