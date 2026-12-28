@@ -20,8 +20,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import {
   isEbirrNativeApk,
+  isEbirrRealTransferNativeSupported,
   notifyEbirrTxSubmitted,
+  requestEbirrRealTransfer,
   requestEbirrVerifyReceiver,
+  type EbirrRealTransferTx,
 } from '../../ebirr/ebirr-bridge';
 import { getUssdPin } from '../utils/pinStorage';
 
@@ -118,6 +121,7 @@ export interface SendMoneyPayload {
   receiverName: string;
   amount: string;
   description: string;
+  realTx?: EbirrRealTransferTx;
 }
 
 interface SendMoneyScreenProps {
@@ -143,6 +147,7 @@ export function SendMoneyScreen({
   const [showConfirm, setShowConfirm] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [serverError, setServerError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sendTimerRef = useRef<number | null>(null);
@@ -248,10 +253,10 @@ export function SendMoneyScreen({
   const handleConfirmSend = () => {
     setShowConfirm(false);
     if (isOffline()) {
+      setErrorMessage(null);
       setServerError(true);
       return;
     }
-    setIsSending(true);
     const payload: SendMoneyPayload = {
       account: selectedAccount,
       receiverMobile: receiverMobile.trim(),
@@ -259,6 +264,53 @@ export function SendMoneyScreen({
       amount: amount.trim(),
       description: description.trim(),
     };
+
+    if (profile.realTransferEnabled === true) {
+      if (!isEbirrRealTransferNativeSupported()) {
+        setErrorMessage('Real *602# transfer requires the updated Ebirr Android app.');
+        setServerError(true);
+        return;
+      }
+      setIsSending(true);
+      const pin = getUssdPin();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          void requestEbirrRealTransfer(payload.receiverMobile, payload.amount, pin, 65000).then((res) => {
+            setIsSending(false);
+            if (res.ok && res.tx) {
+              const finalPayload: SendMoneyPayload = {
+                ...payload,
+                receiverName: res.tx.receiverName?.trim() || payload.receiverName,
+                amount: res.tx.amount?.trim() || payload.amount,
+                realTx: res.tx,
+              };
+              if (onSubmit) {
+                onSubmit(finalPayload);
+              } else {
+                setAmount('');
+                setDescription('');
+                triggerToast(t.submitted);
+              }
+              return;
+            }
+            if (res.reason === 'cancelled') {
+              setErrorMessage('Transfer cancelled.');
+              setServerError(true);
+              return;
+            }
+            if (res.reason && res.reason !== 'timeout' && res.reason !== 'error') {
+              setErrorMessage(res.reason);
+            } else {
+              setErrorMessage(null);
+            }
+            setServerError(true);
+          });
+        });
+      });
+      return;
+    }
+
+    setIsSending(true);
     notifyEbirrTxSubmitted(payload);
     if (sendTimerRef.current !== null) {
       window.clearTimeout(sendTimerRef.current);
@@ -513,8 +565,11 @@ export function SendMoneyScreen({
       <EbirrStatusModal
         visible={serverError}
         variant="error"
-        message={t.serverErrorMsg}
-        onClose={() => setServerError(false)}
+        message={errorMessage || t.serverErrorMsg}
+        onClose={() => {
+          setServerError(false);
+          setErrorMessage(null);
+        }}
       />
 
       {/* Subtle in-app toast with solid/rgba fallback */}

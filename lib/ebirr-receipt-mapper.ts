@@ -213,3 +213,51 @@ export function mapStoredReceiptToEbirrOfficial(
     paymentChannel: pick('channel', stored?.paymentChannel) || buildEbirrPaymentChannel(ref),
   };
 }
+
+export function buildEbirrP2pSmsText(params: {
+  transferId: string;
+  amount: string;
+  charges?: string;
+  vat?: string;
+  receiverName: string;
+  receiverMobile: string;
+  dateText: string;
+  balance: string;
+}): string {
+  const id = String(params.transferId || '').trim();
+  const amt = String(params.amount || '0').trim();
+  const charges = String(params.charges ?? '0.00').trim() || '0.00';
+  const vat = String(params.vat ?? '0.00').trim() || '0.00';
+  const name = String(params.receiverName || '').trim();
+  const rawDigits = String(params.receiverMobile || '').replace(/\D/g, '');
+  const shortPhone =
+    rawDigits.startsWith('251') && rawDigits.length === 12
+      ? rawDigits.slice(3)
+      : rawDigits.startsWith('0') && rawDigits.length === 10
+        ? rawDigits.slice(1)
+        : rawDigits;
+  const dt = String(params.dateText || '').trim();
+  const bal = String(params.balance || '0.00').trim();
+  return `EBIRR-KAAFI-> Id: ${id}, You sent ETB${amt}, Charges:ETB${charges} with VAT:ETB${vat} to ${name}(${shortPhone}) at ${dt}, Your Balance is ETB${bal}. ${buildEbirrReceiptUrl(id)}`;
+}
+
+export function buildEbirrOtherBankSmsText(params: {
+  transferId: string;
+  amount: string;
+  charges?: string;
+  vat?: string;
+  accountNumber: string;
+  receiverName?: string;
+  balance: string;
+}): string {
+  const id = String(params.transferId || '').trim();
+  const amt = String(params.amount || '0').trim();
+  const charges = String(params.charges ?? '0.02').trim() || '0.02';
+  const vat = String(params.vat ?? '0.00').trim() || '0.00';
+  const acct = String(params.accountNumber || '').trim();
+  const name = String(params.receiverName || '').trim();
+  const parenLabel = name ? `(${name})` : '( )';
+  const bal = String(params.balance || '0.00').trim();
+  return `[-EBIRR-KAAFI-] Transfer ID: ${id}, You have successfully transferred ETB${amt} Charges: ETB${charges} with VAT: ETB${vat} to bank account No: ${acct} ${parenLabel}, your balance is ETB${bal} ${buildEbirrReceiptUrl(id)}`;
+}
+

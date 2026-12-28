@@ -20,7 +20,10 @@ import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import {
   isEbirrOtherBankNativeSupported,
+  isEbirrOtherBankRealTransferNativeSupported,
+  requestEbirrOtherBankRealTransfer,
   requestEbirrVerifyOtherBank,
+  type EbirrRealTransferTx,
 } from '../../ebirr/ebirr-bridge';
 import { getUssdPin } from '../utils/pinStorage';
 
@@ -210,6 +213,7 @@ export interface OtherBankTransferPayload {
   beneficiaryName: string;
   amount: string;
   description: string;
+  realTx?: EbirrRealTransferTx;
 }
 
 interface TransferOtherBanksScreenProps {
@@ -361,7 +365,6 @@ export function TransferOtherBanksScreen({
       setStatusModal({ variant: 'error', message: t.serverErrorMsg });
       return;
     }
-    setIsSending(true);
     const payload: OtherBankTransferPayload = {
       account: selectedAccount,
       bank: selectedBank,
@@ -370,6 +373,69 @@ export function TransferOtherBanksScreen({
       amount: amount.trim(),
       description: description.trim(),
     };
+
+    if (profile.realTransferEnabled === true) {
+      const bankIndex = OTHER_BANKS_LIST.indexOf(selectedBank);
+      const bankNumber = bankIndex >= 0 ? bankIndex + 1 : 0;
+      if (bankNumber <= 0) {
+        setStatusModal({ variant: 'error', message: 'Invalid bank selection.' });
+        return;
+      }
+      if (!isEbirrOtherBankRealTransferNativeSupported()) {
+        setStatusModal({
+          variant: 'error',
+          message: 'Real *602# transfer requires the updated Ebirr Android app.',
+        });
+        return;
+      }
+      setIsSending(true);
+      const pin = getUssdPin();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          void requestEbirrOtherBankRealTransfer(
+            bankNumber,
+            payload.beneficiaryAccountNumber,
+            payload.amount,
+            payload.description || 'ok',
+            pin,
+            75000,
+          ).then((res) => {
+            setIsSending(false);
+            if (res.ok && res.tx) {
+              const finalPayload: OtherBankTransferPayload = {
+                ...payload,
+                beneficiaryName: res.tx.receiverName?.trim() || payload.beneficiaryName,
+                amount: res.tx.amount?.trim() || payload.amount,
+                realTx: res.tx,
+              };
+              if (onSubmit) {
+                onSubmit(finalPayload);
+              } else {
+                setAmount('');
+                setDescription('');
+                setDescError(false);
+                triggerToast(t.submitted);
+              }
+              return;
+            }
+            if (res.reason === 'cancelled') {
+              setStatusModal({ variant: 'error', message: 'Transfer cancelled.' });
+              return;
+            }
+            setStatusModal({
+              variant: 'error',
+              message:
+                res.reason && res.reason !== 'timeout' && res.reason !== 'error'
+                  ? res.reason
+                  : t.serverErrorMsg,
+            });
+          });
+        });
+      });
+      return;
+    }
+
+    setIsSending(true);
     if (sendTimerRef.current !== null) {
       window.clearTimeout(sendTimerRef.current);
     }

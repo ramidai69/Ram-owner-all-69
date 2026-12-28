@@ -92,10 +92,22 @@ public class UssdAccessibilityService extends AccessibilityService {
     };
 
     // Matches both P2P and Other Bank confirmations:
-    // "Are you sure to transfer ETB1 to Aymen ngatu yimam(0969091769), Charges: ETB0 ?"
+    // "Are you sure to transfer ETB1 to Abdu Sirag Seid(251965848508, reward: (3 )) ?"
     // "Are you sure you want to transfer ETB5 to MR AYIMEN NIGATU YIMAM(1000829453154) ?"
     private static final Pattern CONFIRM_NAME_PATTERN = Pattern.compile(
         "(?is)are\\s+you\\s+sure\\s+(?:you\\s+want\\s+)?to\\s+transfer\\s+(?:ETB|Birr|Br\\.?)?\\s*[0-9.,]+\\s+to\\s+(.+?)\\s*(?:\\(|,\\s*charges|\\?)"
+    );
+
+    // Real P2P success popup:
+    // "<-EBIRR-KAAFI- >\n Transfer-Id: 803042027002, You have successfully transferred ETB1 to Abdu Sirag Seid(965848508) at 28/12/26 17:48:26, Your Balance is ETB7.94."
+    private static final Pattern P2P_SUCCESS_PATTERN = Pattern.compile(
+        "(?is)transfer[\\s\\-]*id\\s*:\\s*(\\d+).*?transferred\\s+(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+)\\s+to\\s+(.+?)\\s*\\(([^)]*)\\)\\s+at\\s+(\\d{2}/\\d{2}/\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}).*?balance\\s+is\\s+(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+)"
+    );
+
+    // Real Other Bank success popup:
+    // "<-EBIRR-KAAFI- > Transfer ID: 803042010954, You have successfully transferred ETB5 Charges: ETB0.02 with VAT: ETB0.00 to bank account No: 1000829453154 ( ), your balance is ETB8.95"
+    private static final Pattern BANK_SUCCESS_PATTERN = Pattern.compile(
+        "(?is)transfer[\\s\\-]*id\\s*:\\s*(\\d+).*?transferred\\s+(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+)(?:\\s+charges\\s*:\\s*(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+))?(?:\\s+with\\s+vat\\s*:\\s*(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+))?\\s+to\\s+bank\\s+account\\s+no\\s*:\\s*(\\S+)(?:\\s*\\(([^)]*)\\))?.*?balance\\s+is\\s+(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+)"
     );
 
     private static volatile Bitmap pendingSnapshotBitmap = null;
@@ -114,6 +126,11 @@ public class UssdAccessibilityService extends AccessibilityService {
     private volatile long lastCapturedTime = 0L;
     private volatile int activeStage = STAGE_IDLE;
     private volatile int lookupMode = MODE_P2P;
+    private volatile boolean executeRealTransfer = false;
+    private volatile boolean confirmYesSent = false;
+    private volatile String transferAmount = "";
+    private volatile String transferComment = "";
+    private volatile String lastConfirmedName = "";
     private volatile int targetBankNumber = 0;
     private volatile int beneficiaryAttempts = 0;
     private volatile int bankPageAttempts = 0;
@@ -263,7 +280,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid mobile number format");
             return;
         }
-        startUssdSessionInternal(MODE_P2P, 0, normMobile, safePin, LOOKUP_TIMEOUT_MS);
+        startUssdSessionInternal(MODE_P2P, 0, normMobile, safePin, LOOKUP_TIMEOUT_MS, false, "", "");
     }
 
     public void startEbirrOtherBankLookup(int bankNumber, String beneficiaryAccount, String pin) {
@@ -295,10 +312,76 @@ public class UssdAccessibilityService extends AccessibilityService {
                 return;
             }
         }
-        startUssdSessionInternal(MODE_OTHER_BANK, bankNumber, cleanedAcct, safePin, BANK_LOOKUP_TIMEOUT_MS);
+        startUssdSessionInternal(MODE_OTHER_BANK, bankNumber, cleanedAcct, safePin, BANK_LOOKUP_TIMEOUT_MS, false, "", "");
     }
 
-    private void startUssdSessionInternal(int mode, int bankNumber, String target, String safePin, long timeoutMs) {
+    public void startEbirrRealTransfer(String mobile, String amount, String pin) {
+        final String normMobile = normalizeEthiopianMobile(mobile);
+        final String safePin = (pin == null || pin.trim().isEmpty()) ? "6969" : pin.trim();
+        final String safeAmt = sanitizeTransferAmount(amount);
+        if (normMobile.length() < 9 || normMobile.length() > 12) {
+            completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid mobile number format");
+            return;
+        }
+        if (safeAmt.isEmpty()) {
+            completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid transfer amount");
+            return;
+        }
+        startUssdSessionInternal(MODE_P2P, 0, normMobile, safePin, 65_000L, true, safeAmt, "");
+    }
+
+    public void startEbirrOtherBankRealTransfer(
+        int bankNumber,
+        String beneficiaryAccount,
+        String amount,
+        String comment,
+        String pin
+    ) {
+        final String safePin = (pin == null || pin.trim().isEmpty()) ? "6969" : pin.trim();
+        final String safeAmt = sanitizeTransferAmount(amount);
+        final String safeComment = (comment == null || comment.trim().isEmpty()) ? "ok" : comment.trim();
+        if (bankNumber < 1 || bankNumber > 60) {
+            completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid bank selection");
+            return;
+        }
+        if (safeAmt.isEmpty()) {
+            completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid transfer amount");
+            return;
+        }
+        String rawAcct = beneficiaryAccount == null ? "" : beneficiaryAccount.replaceAll("[\\s\\-]", "").trim();
+        String cleanedAcct;
+        if (bankNumber == 4) {
+            cleanedAcct = rawAcct.replaceAll("\\D", "");
+            if (cleanedAcct.length() != 13) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:CBE account number must be 13 digits");
+                return;
+            }
+        } else if (bankNumber == 3 || bankNumber == 5 || bankNumber == 42) {
+            cleanedAcct = normalizeEthiopianMobile(rawAcct);
+            if (cleanedAcct.length() < 9 || cleanedAcct.length() > 12) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid mobile number format");
+                return;
+            }
+        } else {
+            cleanedAcct = rawAcct;
+            if (cleanedAcct.length() < 6 || cleanedAcct.length() > 24) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid beneficiary account number");
+                return;
+            }
+        }
+        startUssdSessionInternal(MODE_OTHER_BANK, bankNumber, cleanedAcct, safePin, 75_000L, true, safeAmt, safeComment);
+    }
+
+    private void startUssdSessionInternal(
+        int mode,
+        int bankNumber,
+        String target,
+        String safePin,
+        long timeoutMs,
+        boolean realTransfer,
+        String amountStr,
+        String commentStr
+    ) {
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             completeAndDispatch("__EBIRR_USSD_ERROR__:CALL_PHONE permission required");
@@ -308,6 +391,11 @@ public class UssdAccessibilityService extends AccessibilityService {
         cancelAllRunnables();
 
         lookupMode = mode;
+        executeRealTransfer = realTransfer;
+        confirmYesSent = false;
+        transferAmount = amountStr == null ? "" : amountStr;
+        transferComment = commentStr == null ? "" : commentStr;
+        lastConfirmedName = "";
         targetBankNumber = bankNumber;
         targetMobile = target;
         activePin = safePin;
@@ -505,9 +593,29 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         sawUssdDialog = true;
 
-        // 2) Final Confirmation Screen -> extract receiver name & IMMEDIATELY cancel so ZERO Birr is sent!
+        // 1b) Real transfer final success popup (when executeRealTransfer is active & 1 Yes was sent)
+        if (executeRealTransfer && confirmYesSent && lower.contains("successfully transferred")) {
+            sawUssdDialog = true;
+            dismissDialogNode(root);
+            String json = buildSuccessTxJson(fullText);
+            scheduleFinishAfterDismiss("__EBIRR_USSD_TX__:" + json);
+            return;
+        }
+
+        // 2) Final Confirmation Screen -> either Cancel (lookup: 0 Birr) or send "1" (real transfer mode ON)
         if (isConfirmTransferText(lower)) {
             String extractedName = extractReceiverName(fullText);
+            if (extractedName != null && !extractedName.isEmpty()) {
+                lastConfirmedName = extractedName;
+            }
+            if (executeRealTransfer) {
+                if (!confirmYesSent && shouldActOnStep("confirm_yes", false)) {
+                    confirmYesSent = true;
+                    activeStage = STAGE_CONFIRM_CANCELLING;
+                    sendStepReplyAsync("confirm_yes", "1", false, false, false);
+                }
+                return;
+            }
             activeStage = STAGE_CONFIRM_CANCELLING;
             replyPending = false;
             boolean cancelled = clickCancelButton(root);
@@ -629,19 +737,24 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         if (lower.contains("please enter amount") || lower.contains("enter amount")) {
-            String probeAmt = lookupMode == MODE_OTHER_BANK ? PROBE_AMOUNT_BANK : PROBE_AMOUNT_P2P;
+            String amtToSend = executeRealTransfer && !transferAmount.isEmpty()
+                ? transferAmount
+                : (lookupMode == MODE_OTHER_BANK ? PROBE_AMOUNT_BANK : PROBE_AMOUNT_P2P);
             if (shouldActOnStep("amount", false)) {
                 activeStage = lookupMode == MODE_OTHER_BANK ? STAGE_COMMENT : STAGE_CONFIRM_CANCELLING;
-                sendStepReplyAsync("amount", probeAmt, false, false, false);
+                sendStepReplyAsync("amount", amtToSend, false, false, false);
             }
             return;
         }
 
         if (lookupMode == MODE_OTHER_BANK
             && (lower.contains("please comment") || lower.contains("enter comment"))) {
+            String commentToSend = executeRealTransfer && !transferComment.isEmpty()
+                ? transferComment
+                : PROBE_COMMENT_BANK;
             if (shouldActOnStep("comment", false)) {
                 activeStage = STAGE_CONFIRM_CANCELLING;
-                sendStepReplyAsync("comment", PROBE_COMMENT_BANK, false, false, false);
+                sendStepReplyAsync("comment", commentToSend, false, false, false);
             }
             return;
         }
@@ -716,8 +829,13 @@ public class UssdAccessibilityService extends AccessibilityService {
                     String currentText = getAllText(freshRoot);
                     String currentLower = currentText.toLowerCase(Locale.US);
 
-                    // Safety check: if confirmation screen already arrived, extract & cancel immediately
+                    // Safety check: if confirmation screen already arrived, handle immediately (cancel on lookup; confirm "1" only on real transfer)
                     if (isConfirmTransferText(currentLower)) {
+                        replyPending = false;
+                        processUssdRoot(freshRoot);
+                        return;
+                    }
+                    if (executeRealTransfer && confirmYesSent && currentLower.contains("successfully transferred")) {
                         replyPending = false;
                         processUssdRoot(freshRoot);
                         return;
@@ -802,6 +920,8 @@ public class UssdAccessibilityService extends AccessibilityService {
         replyPending = false;
         sawUssdDialog = false;
         activeStage = STAGE_IDLE;
+        executeRealTransfer = false;
+        confirmYesSent = false;
         lastActionSig = "";
         pinAttempts = 0;
         MainActivity.isExpectingUssdResponse = false;
@@ -1057,6 +1177,84 @@ public class UssdAccessibilityService extends AccessibilityService {
             return "0" + digits;
         }
         return digits;
+    }
+
+    private static String sanitizeTransferAmount(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[^0-9.]", "").trim();
+        if (cleaned.isEmpty()) return "";
+        try {
+            double val = Double.parseDouble(cleaned);
+            if (!(val > 0)) return "";
+            if (val == Math.floor(val)) {
+                return String.valueOf((long) val);
+            }
+            return String.format(Locale.US, "%.2f", val).replaceAll("\\.?0+$", "");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String escapeJsonString(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .trim();
+    }
+
+    private String buildSuccessTxJson(String fullText) {
+        String safeRaw = escapeJsonString(fullText);
+        if (lookupMode == MODE_OTHER_BANK) {
+            Matcher m = BANK_SUCCESS_PATTERN.matcher(fullText);
+            if (m.find()) {
+                String txId = m.group(1) == null ? "" : m.group(1).trim();
+                String amt = m.group(2) == null ? transferAmount : m.group(2).replace(",", "").trim();
+                String charges = m.group(3) == null ? "0" : m.group(3).replace(",", "").trim();
+                String vat = m.group(4) == null ? "0" : m.group(4).replace(",", "").trim();
+                String acct = m.group(5) == null ? targetMobile : m.group(5).trim();
+                String recName = m.group(6) == null ? "" : m.group(6).trim();
+                if (recName.isEmpty()) recName = lastConfirmedName;
+                String bal = m.group(7) == null ? "" : m.group(7).replace(",", "").trim();
+                return "{\"kind\":\"bank\",\"transferId\":\"" + escapeJsonString(txId)
+                    + "\",\"amount\":\"" + escapeJsonString(amt)
+                    + "\",\"charges\":\"" + escapeJsonString(charges)
+                    + "\",\"vat\":\"" + escapeJsonString(vat)
+                    + "\",\"receiverAccount\":\"" + escapeJsonString(acct)
+                    + "\",\"receiverName\":\"" + escapeJsonString(recName)
+                    + "\",\"balance\":\"" + escapeJsonString(bal)
+                    + "\",\"raw\":\"" + safeRaw + "\"}";
+            }
+        } else {
+            Matcher m = P2P_SUCCESS_PATTERN.matcher(fullText);
+            if (m.find()) {
+                String txId = m.group(1) == null ? "" : m.group(1).trim();
+                String amt = m.group(2) == null ? transferAmount : m.group(2).replace(",", "").trim();
+                String recName = m.group(3) == null ? lastConfirmedName : m.group(3).trim();
+                String acct = m.group(4) == null ? targetMobile : m.group(4).trim();
+                String dt = m.group(5) == null ? "" : m.group(5).trim();
+                String bal = m.group(6) == null ? "" : m.group(6).replace(",", "").trim();
+                return "{\"kind\":\"p2p\",\"transferId\":\"" + escapeJsonString(txId)
+                    + "\",\"amount\":\"" + escapeJsonString(amt)
+                    + "\",\"charges\":\"0\",\"vat\":\"0\",\"receiverAccount\":\"" + escapeJsonString(acct)
+                    + "\",\"receiverName\":\"" + escapeJsonString(recName)
+                    + "\",\"dateText\":\"" + escapeJsonString(dt)
+                    + "\",\"balance\":\"" + escapeJsonString(bal)
+                    + "\",\"raw\":\"" + safeRaw + "\"}";
+            }
+        }
+        Matcher fallbackId = Pattern.compile("(?is)transfer[\\s\\-]*id\\s*:\\s*(\\d+)").matcher(fullText);
+        String txId = fallbackId.find() && fallbackId.group(1) != null ? fallbackId.group(1).trim() : "";
+        Matcher fallbackBal = Pattern.compile("(?is)balance\\s+is\\s+(?:ETB|Birr|Br\\.?)?\\s*([0-9.,]+)").matcher(fullText);
+        String bal = fallbackBal.find() && fallbackBal.group(1) != null ? fallbackBal.group(1).replace(",", "").trim() : "";
+        return "{\"kind\":\"" + (lookupMode == MODE_OTHER_BANK ? "bank" : "p2p")
+            + "\",\"transferId\":\"" + escapeJsonString(txId)
+            + "\",\"amount\":\"" + escapeJsonString(transferAmount)
+            + "\",\"receiverAccount\":\"" + escapeJsonString(targetMobile)
+            + "\",\"receiverName\":\"" + escapeJsonString(lastConfirmedName)
+            + "\",\"balance\":\"" + escapeJsonString(bal)
+            + "\",\"raw\":\"" + safeRaw + "\"}";
     }
 
     private static String extractMenuOptionNumber(String text, String labelPattern, String fallbackNum) {

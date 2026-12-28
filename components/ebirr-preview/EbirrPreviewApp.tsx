@@ -13,7 +13,7 @@ import {
 import { MobileFrame } from './components/MobileFrame';
 import { LanguageProvider } from './context/LanguageContext';
 import { UserProfileProvider, useUserProfile } from './context/UserProfileContext';
-import { notifyEbirrTxSubmitted } from '../ebirr/ebirr-bridge';
+import { notifyEbirrTxSubmitted, type EbirrRealTransferTx } from '../ebirr/ebirr-bridge';
 import {
   buildEbirrApiUrl,
   buildEbirrPaymentChannel,
@@ -258,20 +258,29 @@ function AppContent() {
     amount: string;
     description: string;
     bankName?: string;
+    realTx?: EbirrRealTransferTx;
   }) => {
     const now = new Date();
+    const realTx = params.realTx;
     const currency = profile.currency.trim().toUpperCase() || 'ETB';
-    const amountNum = parseFloat(params.amount.replace(/,/g, '').trim());
-    const transferId = generateEbirrTransferId();
+    const effectiveAmountRaw = realTx?.amount?.trim() || params.amount;
+    const amountNum = parseFloat(effectiveAmountRaw.replace(/,/g, '').trim());
+    const chargesNum = parseFloat(String(realTx?.charges ?? '0').replace(/[^\d.]/g, '')) || 0;
+    const vatNum = parseFloat(String(realTx?.vat ?? '0').replace(/[^\d.]/g, '')) || 0;
+    const totalPaidNum = (Number.isFinite(amountNum) ? amountNum : 0) + chargesNum + vatNum;
+    const transferId = realTx?.transferId?.trim() || generateEbirrTransferId();
 
     const receipt: EbirrReceiptData = {
-      amountText: formatEbirrAmountText(params.amount, currency),
+      amountText: formatEbirrAmountText(effectiveAmountRaw, currency),
       senderName: profile.name.trim(),
       senderNumber: profile.phoneNumber.trim(),
-      receiverName: params.receiverName.trim() || params.receiverValue.trim(),
+      receiverName:
+        realTx?.receiverName?.trim() ||
+        params.receiverName.trim() ||
+        params.receiverValue.trim(),
       receiverLabel: params.kind === 'p2p' ? 'Receiver number :' : 'Receiver Account No :',
       receiverValue: params.receiverValue.trim(),
-      dateText: formatEbirrReceiptDate(now, params.kind),
+      dateText: realTx?.dateText?.trim() || formatEbirrReceiptDate(now, params.kind),
       transferId,
       description: params.description.trim(),
     };
@@ -291,7 +300,11 @@ function AppContent() {
         ? Number.isInteger(amountNum)
           ? String(amountNum)
           : amountNum.toFixed(2).replace(/\.?0+$/, '')
-        : params.amount.trim();
+        : effectiveAmountRaw.trim();
+      const cleanCharge = chargesNum > 0 ? chargesNum.toFixed(2) : '0';
+      const cleanVat = vatNum > 0 ? vatNum.toFixed(2) : '0';
+      const cleanTotalPaid =
+        chargesNum > 0 || vatNum > 0 ? totalPaidNum.toFixed(2) : cleanAmt;
       const paymentMode =
         params.kind === 'bank' ? 'ProcessMMTPartnerRemittance' : 'SendMoney';
       const paymentReason =
@@ -317,10 +330,10 @@ function AppContent() {
           bank: params.bankName || '',
           status: 'Completed',
           discountAmount: '0.0',
-          serviceCharge: '0',
+          serviceCharge: cleanCharge,
           disasterCharge: '0',
-          vat: '0',
-          totalPaidAmount: cleanAmt,
+          vat: cleanVat,
+          totalPaidAmount: cleanTotalPaid,
           paymentMode,
           paymentChannel: buildEbirrPaymentChannel(transferId),
           receiptUrl: buildEbirrReceiptUrl(transferId),
@@ -333,12 +346,12 @@ function AppContent() {
       // Ignore network/offline errors
     }
 
-    if (params.kind === 'bank') {
+    if (params.kind === 'bank' || Boolean(realTx)) {
       notifyEbirrTxSubmitted({
         account: profile.accountName.trim(),
         receiverMobile: receipt.receiverValue,
         receiverName: receipt.receiverName,
-        amount: params.amount.trim(),
+        amount: effectiveAmountRaw.trim(),
         description: receipt.description,
         kind: params.kind,
         bankName: params.bankName,
@@ -346,20 +359,30 @@ function AppContent() {
       });
     }
 
-    // Deduct balance only when a real positive balance covers the amount
-    const currentBal = parseFloat(String(profile.balance).replace(/,/g, '').trim());
-    if (
-      Number.isFinite(currentBal) &&
-      currentBal > 0 &&
-      Number.isFinite(amountNum) &&
-      amountNum > 0 &&
-      currentBal >= amountNum
-    ) {
-      const nextBal = Math.max(0, currentBal - amountNum);
+    // Use real balance returned by *602# when available; otherwise deduct locally
+    const realBalNum = realTx?.balance
+      ? parseFloat(realTx.balance.replace(/,/g, '').trim())
+      : NaN;
+    if (Number.isFinite(realBalNum) && realBalNum >= 0) {
       updateProfile({
         ...profile,
-        balance: nextBal.toFixed(2),
+        balance: realBalNum.toFixed(2),
       });
+    } else {
+      const currentBal = parseFloat(String(profile.balance).replace(/,/g, '').trim());
+      if (
+        Number.isFinite(currentBal) &&
+        currentBal > 0 &&
+        Number.isFinite(amountNum) &&
+        amountNum > 0 &&
+        currentBal >= amountNum
+      ) {
+        const nextBal = Math.max(0, currentBal - amountNum);
+        updateProfile({
+          ...profile,
+          balance: nextBal.toFixed(2),
+        });
+      }
     }
 
     setActiveReceipt(receipt);
@@ -447,6 +470,7 @@ function AppContent() {
               receiverValue: payload.receiverMobile,
               amount: payload.amount,
               description: payload.description,
+              realTx: payload.realTx,
             })
           }
         />
@@ -461,6 +485,7 @@ function AppContent() {
               receiverValue: payload.beneficiaryAccountNumber,
               amount: payload.amount,
               description: payload.description,
+              realTx: payload.realTx,
             })
           }
         />
@@ -488,6 +513,7 @@ function AppContent() {
               receiverValue: payload.beneficiaryAccountNumber,
               amount: payload.amount,
               description: payload.description,
+              realTx: payload.realTx,
             })
           }
         />

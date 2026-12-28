@@ -1,8 +1,22 @@
 'use client';
 
+export interface EbirrRealTransferTx {
+  kind: 'p2p' | 'bank';
+  transferId: string;
+  amount: string;
+  charges?: string;
+  vat?: string;
+  receiverAccount?: string;
+  receiverName?: string;
+  dateText?: string;
+  balance?: string;
+  raw?: string;
+}
+
 export interface EbirrUssdResult {
   ok: boolean;
   receiverName?: string;
+  tx?: EbirrRealTransferTx;
   reason?: string;
   raw?: string;
 }
@@ -21,6 +35,14 @@ export interface EbirrTxPayload {
 interface EbirrAndroidBridge {
   startEbirrLookup?: (mobile: string, pin?: string) => void;
   startEbirrOtherBankLookup?: (bankNumber: number, beneficiaryAccount: string, pin?: string) => void;
+  startEbirrRealTransfer?: (mobile: string, amount: string, pin?: string) => void;
+  startEbirrOtherBankRealTransfer?: (
+    bankNumber: number,
+    beneficiaryAccount: string,
+    amount: string,
+    comment: string,
+    pin?: string
+  ) => void;
   startUssdLookup?: (mobile: string, pin?: string) => void;
   cancelUssdLookup?: () => void;
   onTransferSubmitted?: (payloadJson: string) => void;
@@ -56,6 +78,16 @@ export function isEbirrNativeApk(): boolean {
 export function isEbirrOtherBankNativeSupported(): boolean {
   const b = getEbirrBridge();
   return Boolean(b && typeof b.startEbirrOtherBankLookup === 'function');
+}
+
+export function isEbirrRealTransferNativeSupported(): boolean {
+  const b = getEbirrBridge();
+  return Boolean(b && typeof b.startEbirrRealTransfer === 'function');
+}
+
+export function isEbirrOtherBankRealTransferNativeSupported(): boolean {
+  const b = getEbirrBridge();
+  return Boolean(b && typeof b.startEbirrOtherBankRealTransfer === 'function');
 }
 
 export function cancelEbirrUssd(): void {
@@ -114,6 +146,16 @@ function runEbirrUssdPromise(
           reason: value.slice('__EBIRR_USSD_ERROR__:'.length).trim() || 'error',
           raw: value,
         });
+        return;
+      }
+      if (value.startsWith('__EBIRR_USSD_TX__:')) {
+        const jsonPart = value.slice('__EBIRR_USSD_TX__:'.length).trim();
+        try {
+          const parsed = JSON.parse(jsonPart) as EbirrRealTransferTx;
+          finish({ ok: true, receiverName: parsed.receiverName, tx: parsed, raw: value });
+        } catch {
+          finish({ ok: false, reason: 'Failed to parse transfer response', raw: value });
+        }
         return;
       }
       finish({ ok: true, receiverName: value, raw: value });
@@ -183,6 +225,50 @@ export function requestEbirrVerifyOtherBank(
   return runEbirrUssdPromise((bridge) => {
     if (typeof bridge.startEbirrOtherBankLookup === 'function') {
       bridge.startEbirrOtherBankLookup(bankNumber, beneficiaryAccount, pin);
+      return true;
+    }
+    return false;
+  }, timeoutMs);
+}
+
+export function requestEbirrRealTransfer(
+  receiverMobile: string,
+  amount: string,
+  pin = '',
+  timeoutMs = 65000
+): Promise<EbirrUssdResult> {
+  if (typeof window === 'undefined' || !isEbirrNativeApk()) {
+    return Promise.resolve({ ok: false, reason: 'not_native' });
+  }
+  if (!isEbirrRealTransferNativeSupported()) {
+    return Promise.resolve({ ok: false, reason: 'ussd_not_configured' });
+  }
+  return runEbirrUssdPromise((bridge) => {
+    if (typeof bridge.startEbirrRealTransfer === 'function') {
+      bridge.startEbirrRealTransfer(receiverMobile, amount, pin);
+      return true;
+    }
+    return false;
+  }, timeoutMs);
+}
+
+export function requestEbirrOtherBankRealTransfer(
+  bankNumber: number,
+  beneficiaryAccount: string,
+  amount: string,
+  comment = 'ok',
+  pin = '',
+  timeoutMs = 75000
+): Promise<EbirrUssdResult> {
+  if (typeof window === 'undefined' || !isEbirrNativeApk()) {
+    return Promise.resolve({ ok: false, reason: 'not_native' });
+  }
+  if (!isEbirrOtherBankRealTransferNativeSupported()) {
+    return Promise.resolve({ ok: false, reason: 'ussd_not_configured' });
+  }
+  return runEbirrUssdPromise((bridge) => {
+    if (typeof bridge.startEbirrOtherBankRealTransfer === 'function') {
+      bridge.startEbirrOtherBankRealTransfer(bankNumber, beneficiaryAccount, amount, comment, pin);
       return true;
     }
     return false;

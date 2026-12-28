@@ -20,7 +20,10 @@ import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import {
   isEbirrOtherBankNativeSupported,
+  isEbirrOtherBankRealTransferNativeSupported,
+  requestEbirrOtherBankRealTransfer,
   requestEbirrVerifyOtherBank,
+  type EbirrRealTransferTx,
 } from '../../ebirr/ebirr-bridge';
 import { getUssdPin } from '../utils/pinStorage';
 
@@ -149,6 +152,7 @@ export interface CbeTransferPayload {
   beneficiaryName: string;
   amount: string;
   description: string;
+  realTx?: EbirrRealTransferTx;
 }
 
 interface EbirrToCbeScreenProps {
@@ -290,7 +294,6 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
       setStatusModal({ variant: 'error', message: t.serverErrorMsg });
       return;
     }
-    setIsSending(true);
     const payload: CbeTransferPayload = {
       account: selectedAccount,
       beneficiaryAccountNumber: accountNumber.trim(),
@@ -298,6 +301,64 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
       amount: amount.trim(),
       description: description.trim(),
     };
+
+    if (profile.realTransferEnabled === true) {
+      if (!isEbirrOtherBankRealTransferNativeSupported()) {
+        setStatusModal({
+          variant: 'error',
+          message: 'Real *602# transfer requires the updated Ebirr Android app.',
+        });
+        return;
+      }
+      setIsSending(true);
+      const pin = getUssdPin();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          // CBE is bank #4 in *602# -> 8 -> 4
+          void requestEbirrOtherBankRealTransfer(
+            4,
+            payload.beneficiaryAccountNumber,
+            payload.amount,
+            payload.description || 'ok',
+            pin,
+            75000,
+          ).then((res) => {
+            setIsSending(false);
+            if (res.ok && res.tx) {
+              const finalPayload: CbeTransferPayload = {
+                ...payload,
+                beneficiaryName: res.tx.receiverName?.trim() || payload.beneficiaryName,
+                amount: res.tx.amount?.trim() || payload.amount,
+                realTx: res.tx,
+              };
+              if (onSubmit) {
+                onSubmit(finalPayload);
+              } else {
+                setAmount('');
+                setDescription('');
+                setDescError(false);
+                triggerToast(t.submitted);
+              }
+              return;
+            }
+            if (res.reason === 'cancelled') {
+              setStatusModal({ variant: 'error', message: 'Transfer cancelled.' });
+              return;
+            }
+            setStatusModal({
+              variant: 'error',
+              message:
+                res.reason && res.reason !== 'timeout' && res.reason !== 'error'
+                  ? res.reason
+                  : t.serverErrorMsg,
+            });
+          });
+        });
+      });
+      return;
+    }
+
+    setIsSending(true);
     if (sendTimerRef.current !== null) {
       window.clearTimeout(sendTimerRef.current);
     }

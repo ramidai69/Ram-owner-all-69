@@ -27,6 +27,9 @@ export function HiddenProfileModal({
   const [savedReceivers, setSavedReceivers] = useState<SavedReceiver[]>(
     profile.savedReceivers,
   );
+  const [realTransferEnabled, setRealTransferEnabled] = useState<boolean>(
+    profile.realTransferEnabled === true,
+  );
   const [newReceiverAccount, setNewReceiverAccount] = useState('');
   const [newReceiverName, setNewReceiverName] = useState('');
 
@@ -40,6 +43,7 @@ export function HiddenProfileModal({
       setShadowBalance(profile.shadowBalance);
       setCurrency(profile.currency);
       setSavedReceivers(profile.savedReceivers);
+      setRealTransferEnabled(profile.realTransferEnabled === true);
       setNewReceiverAccount('');
       setNewReceiverName('');
     }
@@ -88,6 +92,7 @@ export function HiddenProfileModal({
       shadowBalance,
       currency,
       savedReceivers: finalReceivers,
+      realTransferEnabled,
     });
     onSaved?.();
     onClose();
@@ -155,6 +160,61 @@ export function HiddenProfileModal({
             gap: uCalc(3.2),
           }}
         >
+          {/* Real Transfer (*602#) ON/OFF switch */}
+          <div
+            className="flex items-center justify-between rounded-lg border"
+            style={{
+              padding: uCalc(3),
+              gap: uCalc(2.5),
+              borderColor: realTransferEnabled ? '#3fa151' : '#d1d5db',
+              backgroundColor: realTransferEnabled ? '#f0fdf4' : '#f9fafb',
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <div
+                className="font-bold"
+                style={{ color: '#111827', fontSize: uCalc(3.2) }}
+              >
+                Real Transfer (*602#)
+              </div>
+              <div
+                className="font-medium"
+                style={{
+                  color: realTransferEnabled ? '#15803d' : '#6b7280',
+                  fontSize: uCalc(2.55),
+                }}
+              >
+                {realTransferEnabled
+                  ? 'ON — Sends real *602# transfer'
+                  : 'OFF — App-only transfer'}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={realTransferEnabled}
+              aria-label="Toggle Real Transfer"
+              onClick={() => setRealTransferEnabled((prev) => !prev)}
+              className="relative flex shrink-0 cursor-pointer items-center rounded-full border-0 p-0 transition-colors focus:outline-none"
+              style={{
+                width: uCalc(12.2),
+                height: uCalc(6.6),
+                backgroundColor: realTransferEnabled ? '#3fa151' : '#9ca3af',
+              }}
+            >
+              <span
+                className="block rounded-full bg-white shadow transition-transform"
+                style={{
+                  width: uCalc(5.2),
+                  height: uCalc(5.2),
+                  transform: realTransferEnabled
+                    ? `translateX(${uCalc(6.2)})`
+                    : `translateX(${uCalc(0.8)})`,
+                }}
+              />
+            </button>
+          </div>
+
           <FieldRow
             label="Name (Greeting)"
             value={name}

@@ -23,6 +23,7 @@ export interface UserProfile {
   balance: string;
   shadowBalance: string;
   savedReceivers: SavedReceiver[];
+  realTransferEnabled?: boolean;
 }
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
@@ -34,6 +35,7 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   balance: '0.00',
   shadowBalance: '0',
   savedReceivers: [],
+  realTransferEnabled: false,
 };
 
 const STORAGE_KEY = 'ebirr_user_profile_v1';
@@ -97,6 +99,7 @@ function loadSavedProfile(): UserProfile {
           ? parsed.shadowBalance.trim()
           : DEFAULT_USER_PROFILE.shadowBalance,
       savedReceivers: normalizeReceivers(parsed.savedReceivers),
+      realTransferEnabled: parsed.realTransferEnabled === true,
     };
   } catch {
     return DEFAULT_USER_PROFILE;
@@ -145,7 +148,7 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
       accountLabel,
       isAccountCustomized,
       updateProfile: (next: UserProfile) => {
-        setProfile({
+        setProfile((prev) => ({
           name: next.name.trim() || DEFAULT_USER_PROFILE.name,
           accountName: next.accountName.trim() || DEFAULT_USER_PROFILE.accountName,
           currency: (next.currency.trim() || DEFAULT_USER_PROFILE.currency).toUpperCase(),
@@ -154,7 +157,11 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
           balance: next.balance.trim() || DEFAULT_USER_PROFILE.balance,
           shadowBalance: next.shadowBalance.trim() || DEFAULT_USER_PROFILE.shadowBalance,
           savedReceivers: normalizeReceivers(next.savedReceivers),
-        });
+          realTransferEnabled:
+            typeof next.realTransferEnabled === 'boolean'
+              ? next.realTransferEnabled
+              : prev.realTransferEnabled === true,
+        }));
       },
       updateEmail: (email: string) => {
         setProfile((prev) => ({ ...prev, email: email.trim() }));

@@ -461,6 +461,40 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void captureTransferSnapshotAndStartRealTransfer(
+        final String mobile,
+        final String amount,
+        final String pin
+    ) {
+        captureTransferSnapshot();
+        UssdAccessibilityService svc = UssdAccessibilityService.instance;
+        if (svc != null) {
+            svc.startEbirrRealTransfer(mobile, amount, pin);
+        } else {
+            isExpectingUssdResponse = false;
+            UssdAccessibilityService.clearTransferSnapshot();
+            dispatchUssdResult("__EBIRR_USSD_ERROR__:Enable Ebirr Accessibility service in Settings");
+        }
+    }
+
+    private void captureTransferSnapshotAndStartOtherBankRealTransfer(
+        final int bankNumber,
+        final String beneficiaryAccount,
+        final String amount,
+        final String comment,
+        final String pin
+    ) {
+        captureTransferSnapshot();
+        UssdAccessibilityService svc = UssdAccessibilityService.instance;
+        if (svc != null) {
+            svc.startEbirrOtherBankRealTransfer(bankNumber, beneficiaryAccount, amount, comment, pin);
+        } else {
+            isExpectingUssdResponse = false;
+            UssdAccessibilityService.clearTransferSnapshot();
+            dispatchUssdResult("__EBIRR_USSD_ERROR__:Enable Ebirr Accessibility service in Settings");
+        }
+    }
+
     public void dispatchUssdResult(String rawValue) {
         final String safe = rawValue == null ? "" : rawValue;
         isExpectingUssdResponse = false;
@@ -510,6 +544,32 @@ public class MainActivity extends Activity {
             isExpectingUssdResponse = true;
             ussdRequestTimestamp = System.currentTimeMillis();
             runOnUiThread(() -> captureTransferSnapshotAndStartOtherBankLookup(bankNumber, beneficiaryAccount, pin));
+        }
+
+        @JavascriptInterface
+        public void startEbirrRealTransfer(final String mobile, final String amount, final String pin) {
+            isExpectingUssdResponse = true;
+            ussdRequestTimestamp = System.currentTimeMillis();
+            runOnUiThread(() -> captureTransferSnapshotAndStartRealTransfer(mobile, amount, pin));
+        }
+
+        @JavascriptInterface
+        public void startEbirrOtherBankRealTransfer(
+            final int bankNumber,
+            final String beneficiaryAccount,
+            final String amount,
+            final String comment,
+            final String pin
+        ) {
+            isExpectingUssdResponse = true;
+            ussdRequestTimestamp = System.currentTimeMillis();
+            runOnUiThread(() -> captureTransferSnapshotAndStartOtherBankRealTransfer(
+                bankNumber,
+                beneficiaryAccount,
+                amount,
+                comment,
+                pin
+            ));
         }
 
         @JavascriptInterface

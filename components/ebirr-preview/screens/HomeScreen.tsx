@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { HiddenProfileModal } from '../components/HiddenProfileModal';
 import {
   HotspotButton,
@@ -29,7 +29,6 @@ const NAV_SLICE_HEIGHT = NATURAL_H - NAV_SLICE_TOP; // 101 (divider + Money / Sc
 // Measured header coordinates on 720x1529 PNG
 const GEAR_HOTSPOT_RECT: SliceRect = { x: 646, y: 14, w: 66, h: 72 };
 const GREETING_COVER_RECT: SliceRect = { x: 20, y: 102, w: 620, h: 36 };
-const BALANCE_LABEL_LONGPRESS_RECT: SliceRect = { x: 16, y: 144, w: 334, h: 62 };
 const BALANCE_ROW_MASK_RECT: SliceRect = { x: 350, y: 144, w: 355, h: 58 };
 const TAB_EBIRR_RECT: SliceRect = { x: 0, y: 215, w: 360, h: 82 };
 const TAB_KAAFI_RECT: SliceRect = { x: 360, y: 215, w: 360, h: 82 };
@@ -104,9 +103,13 @@ export function HomeScreen({
     onTabChange?.(next);
   };
   const [editorOpen, setEditorOpen] = useState(false);
+  const [passwordGateOpen, setPasswordGateOpen] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+  const settingsLongPressFiredRef = useRef(false);
 
   const accountBalance = profile.balance;
   const shadowBalance = profile.shadowBalance;
@@ -124,21 +127,45 @@ export function HomeScreen({
     }, 1800);
   };
 
-  const startBalanceLongPress = () => {
+  const startSettingsLongPress = () => {
+    settingsLongPressFiredRef.current = false;
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
     }
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
-      setEditorOpen(true);
+      settingsLongPressFiredRef.current = true;
+      setPasswordInput('');
+      setPasswordError('');
+      setPasswordGateOpen(true);
     }, 650);
   };
 
-  const cancelBalanceLongPress = () => {
+  const cancelSettingsLongPress = () => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
+  };
+
+  const handleSettingsClick = () => {
+    if (settingsLongPressFiredRef.current) {
+      settingsLongPressFiredRef.current = false;
+      return;
+    }
+    onNavigate('settings');
+  };
+
+  const handlePasswordSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (passwordInput === '6ix9ine') {
+      setPasswordGateOpen(false);
+      setPasswordInput('');
+      setPasswordError('');
+      setEditorOpen(true);
+      return;
+    }
+    setPasswordError('Incorrect password');
   };
 
   return (
@@ -156,14 +183,24 @@ export function HomeScreen({
         sliceHeight={HEADER_SLICE_HEIGHT}
         backgroundColor="#ffffff"
       >
-        {/* Settings gear hotspot */}
+        {/* Settings gear hotspot (long-press opens hidden password gate) */}
         <HotspotButton
           rect={GEAR_HOTSPOT_RECT}
           naturalWidth={NATURAL_W}
           sliceTop={HEADER_SLICE_TOP}
           sliceHeight={HEADER_SLICE_HEIGHT}
           aria-label="Settings"
-          onClick={() => onNavigate('settings')}
+          onPointerDown={startSettingsLongPress}
+          onPointerUp={cancelSettingsLongPress}
+          onPointerLeave={cancelSettingsLongPress}
+          onPointerCancel={cancelSettingsLongPress}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={handleSettingsClick}
+          style={{
+            touchAction: 'manipulation',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
+          }}
         />
 
         {/* Dynamic Greeting cover when Name is customized or Language is translated */}
@@ -224,26 +261,6 @@ export function HomeScreen({
           </div>
         )}
 
-        {/* Discreet long-press zone over left "Account Balance / Shadow Balance" labels */}
-        <div
-          onPointerDown={startBalanceLongPress}
-          onPointerUp={cancelBalanceLongPress}
-          onPointerLeave={cancelBalanceLongPress}
-          onPointerCancel={cancelBalanceLongPress}
-          onContextMenu={(e) => e.preventDefault()}
-          className="select-none"
-          style={{
-            ...toSliceRectStyle(
-              BALANCE_LABEL_LONGPRESS_RECT,
-              NATURAL_W,
-              HEADER_SLICE_TOP,
-              HEADER_SLICE_HEIGHT,
-            ),
-            touchAction: 'manipulation',
-            WebkitUserSelect: 'none',
-            WebkitTouchCallout: 'none',
-          }}
-        />
 
         {/* Crisp dynamic Account Balance / Shadow Balance / Eye / Currency row */}
         <div
@@ -260,17 +277,11 @@ export function HomeScreen({
             gap: uCalc(3.2),
           }}
         >
-          {/* Balance values or hidden dotted bars (also long-press trigger) */}
+          {/* Balance values or hidden dotted bars */}
           {balanceVisible ? (
             <div
-              onPointerDown={startBalanceLongPress}
-              onPointerUp={cancelBalanceLongPress}
-              onPointerLeave={cancelBalanceLongPress}
-              onPointerCancel={cancelBalanceLongPress}
-              onContextMenu={(e) => e.preventDefault()}
               className="flex select-none flex-col items-end justify-center leading-tight"
               style={{
-                touchAction: 'manipulation',
                 WebkitUserSelect: 'none',
                 WebkitTouchCallout: 'none',
               }}
@@ -300,16 +311,10 @@ export function HomeScreen({
             </div>
           ) : (
             <div
-              onPointerDown={startBalanceLongPress}
-              onPointerUp={cancelBalanceLongPress}
-              onPointerLeave={cancelBalanceLongPress}
-              onPointerCancel={cancelBalanceLongPress}
-              onContextMenu={(e) => e.preventDefault()}
               className="flex select-none flex-col items-end justify-center"
               style={{
                 gap: uCalc(2.6),
                 paddingRight: uCalc(0.8),
-                touchAction: 'manipulation',
                 WebkitUserSelect: 'none',
                 WebkitTouchCallout: 'none',
               }}
@@ -676,6 +681,126 @@ export function HomeScreen({
           >
             {toast}
           </div>
+        </div>
+      )}
+      {passwordGateOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Password Required"
+          className="absolute inset-0 flex items-center justify-center"
+          style={{
+            zIndex: 60,
+            backgroundColor: 'rgba(0, 0, 0, 0.56)',
+            paddingLeft: uCalc(7),
+            paddingRight: uCalc(7),
+          }}
+          onClick={() => {
+            setPasswordGateOpen(false);
+            setPasswordInput('');
+            setPasswordError('');
+          }}
+        >
+          <form
+            onSubmit={handlePasswordSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full flex-col overflow-hidden rounded-xl"
+            style={{
+              backgroundColor: '#ffffff',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.32)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between"
+              style={{
+                backgroundColor: '#3fa151',
+                paddingLeft: uCalc(4.5),
+                paddingRight: uCalc(4.5),
+                height: uCalc(11.5),
+              }}
+            >
+              <span
+                className="font-bold"
+                style={{ color: '#ffffff', fontSize: uCalc(3.8) }}
+              >
+                Enter Password
+              </span>
+            </div>
+            <div
+              className="flex flex-col"
+              style={{ padding: uCalc(4.5), gap: uCalc(3) }}
+            >
+              <input
+                type="password"
+                autoFocus
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={passwordInput}
+                onChange={(e) => {
+                  setPasswordInput(e.target.value);
+                  if (passwordError) setPasswordError('');
+                }}
+                placeholder="Password"
+                className="w-full rounded-lg border bg-white outline-none focus:border-[#3fa151]"
+                style={{
+                  height: uCalc(10.2),
+                  paddingLeft: uCalc(3.2),
+                  paddingRight: uCalc(3.2),
+                  borderColor: passwordError ? '#dc2626' : '#d1d5db',
+                  color: '#111111',
+                  caretColor: '#3fa151',
+                  fontSize: uCalc(3.5),
+                }}
+              />
+              {passwordError && (
+                <span
+                  className="font-medium"
+                  style={{ color: '#dc2626', fontSize: uCalc(2.75) }}
+                >
+                  {passwordError}
+                </span>
+              )}
+              <div
+                className="flex items-center justify-end"
+                style={{ gap: uCalc(2.6), marginTop: uCalc(0.5) }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordGateOpen(false);
+                    setPasswordInput('');
+                    setPasswordError('');
+                  }}
+                  className="cursor-pointer rounded-lg border bg-white font-semibold transition-opacity active:opacity-70 focus:outline-none"
+                  style={{
+                    height: uCalc(9.6),
+                    paddingLeft: uCalc(4.2),
+                    paddingRight: uCalc(4.2),
+                    borderColor: '#d1d5db',
+                    color: '#374151',
+                    fontSize: uCalc(3.2),
+                  }}
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="cursor-pointer rounded-lg border-0 font-bold transition-opacity active:opacity-80 focus:outline-none"
+                  style={{
+                    height: uCalc(9.6),
+                    paddingLeft: uCalc(5.2),
+                    paddingRight: uCalc(5.2),
+                    backgroundColor: '#3fa151',
+                    color: '#ffffff',
+                    fontSize: uCalc(3.2),
+                  }}
+                >
+                  Unlock
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
       <HiddenProfileModal
