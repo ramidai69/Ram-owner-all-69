@@ -329,6 +329,15 @@ export function validatePostgresUrl(raw: string): { ok: true; value: string } | 
   return { ok: true, value: trimmed };
 }
 
+function isBlockedLegacyHost(url: string): boolean {
+  const lower = String(url || '').toLowerCase();
+  return (
+    lower.includes('cbe-pay1-aureceipt-com.netlify.app') ||
+    lower.includes('cbebirr-lovat.vercel.app') ||
+    lower.includes('cbebirrplusbank.vercel.app')
+  );
+}
+
 export function validateHostUrl(raw: string): { ok: true; value: string } | { ok: false; error: string } {
   let trimmed = String(raw || '').trim();
   if (!trimmed) {
@@ -352,6 +361,9 @@ export function validateHostUrl(raw: string): { ok: true; value: string } | { ok
       return { ok: false, error: 'Enter a valid domain (e.g. https://my-app.onrender.com)' };
     }
     const normalized = parsed.origin.replace(/\/+$/, '');
+    if (isBlockedLegacyHost(normalized)) {
+      return { ok: false, error: 'Legacy deprecated host is blocked' };
+    }
     return { ok: true, value: normalized };
   } catch {
     return { ok: false, error: 'Invalid host URL format' };

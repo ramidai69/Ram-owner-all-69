@@ -478,7 +478,7 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
     'BACKUP_HOST_2=https://your-backup-2.onrender.com',
     'BACKUP_HOST_3=https://your-backup-3.koyeb.app',
     'BACKUP_HOST_4=https://your-backup-4.up.railway.app',
-    'BACKUP_HOST_5=https://your-backup-5.netlify.app',
+    'BACKUP_HOST_5=https://your-backup-5.vercel.app',
     '',
     'BACKUP_DB_1=postgresql://user:pass@host1/db?sslmode=require',
     'BACKUP_DB_2=postgresql://user:pass@host2/db?sslmode=require',

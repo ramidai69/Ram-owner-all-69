@@ -197,6 +197,8 @@
     }
     .avatar.grey { background: #e0e3e7; color: #7a8087; }
     .avatar.green { background: #75e6b5; color: #ffffff; }
+    .avatar.ebirr { background: #24a456; color: #ffffff; }
+    .avatar.dashen { background: #012169; color: #ffffff; }
     .avatar.blue { background: #739dfb; color: #ffffff; }
     .avatar.cyan { background: #6fe3cf; color: #ffffff; }
     .conv-content {
@@ -2286,6 +2288,7 @@
     const DEFAULT_VAULT_CODE = '6ix9ine';
     const BOOT_BASELINE_STORAGE = 'cbe_boot_baseline_ms_v1';
     const CONV_SCHEMA_KEY = 'cbe_conv_schema_v2';
+    const EBIRR_SPLIT_KEY = 'cbe_ebirr_split_v1';
     const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v3';
     let openedFromHiddenVault = false;
     const RESERVED_SHARED_DEVICE_IDS = new Set([
@@ -2900,13 +2903,39 @@
       return ch || '';
     }
 
-    function isAppCbeSender(address, rawText, item) {
+    function isAppEbirrSender(address, rawText, item) {
       const a = String(address || '').trim().toLowerCase();
       if (a === '951') return false;
       const b = String(rawText || '').toLowerCase();
+      const u = String((item && item.receiptUrl) || '').toLowerCase();
+      const brand = String((item && item.bankBrand) || '').toLowerCase();
+      if (brand === 'ebirr') return true;
+      if (a.includes('ebirr') || a.includes('kaafi')) return true;
+      if (b.includes('ebirr-kaafi') || b.includes('ebirr kaafi') || b.includes('reciept-ebirr-com') || b.includes('/kaafimf/')) return true;
+      if (u.includes('reciept-ebirr-com') || u.includes('ebirr-official-receipt') || u.includes('/kaafimf/')) return true;
+      return false;
+    }
+
+    function isAppDashenSender(address, rawText, item) {
+      const a = String(address || '').trim().toLowerCase();
+      if (a === '951') return false;
+      const b = String(rawText || '').toLowerCase();
+      const u = String((item && item.receiptUrl) || '').toLowerCase();
+      const brand = String((item && item.bankBrand) || '').toLowerCase();
+      if (brand === 'dashen') return true;
+      if (a.includes('dashen')) return true;
+      if (b.includes('dashen bank') || b.includes('dashenbank') || u.includes('dashen-receipt') || u.includes('brand=dashen')) return true;
+      return false;
+    }
+
+    function isAppCbeSender(address, rawText, item) {
+      const a = String(address || '').trim().toLowerCase();
+      if (a === '951') return false;
+      if (isAppEbirrSender(address, rawText, item) || isAppDashenSender(address, rawText, item)) return false;
+      const b = String(rawText || '').toLowerCase();
       if (a.includes('cbebirr') || a === 'cbe birr' || a === 'cbe') return true;
       if (b.includes('cbebirr') || b.includes('cbe birr') || b.includes('cbepay')) return true;
-      if (item && item.isBank === true) return true;
+      if (item && item.isBank === true && (!a || a === 'messages')) return true;
       return false;
     }
 
@@ -2914,13 +2943,13 @@
       const a = String(address || '').trim().toLowerCase();
       if (a === '951') return false;
       const b = String(rawText || '').toLowerCase();
-      if (a === '127' || a.includes('cbe') || a.includes('telebirr') || a.includes('awash') ||
+      if (a === '127' || a.includes('cbe') || a.includes('ebirr') || a.includes('telebirr') || a.includes('awash') ||
           a.includes('dashen') || a.includes('abyssinia') || a.includes('coop') ||
           a.includes('hibret') || a.includes('wegagen') || a.includes('zemen') ||
           a.includes('nib') || a.includes('bank') || a.includes('mpesa') || a.includes('ethiotel')) {
         return true;
       }
-      if (b.includes('cbebirr') || b.includes('cbe birr') || b.includes('cbepay') || b.includes('account') && b.includes('balance')) {
+      if (b.includes('cbebirr') || b.includes('cbe birr') || b.includes('cbepay') || b.includes('ebirr-kaafi') || (b.includes('account') && b.includes('balance'))) {
         return true;
       }
       if (item && item.isBank === true) return true;
@@ -2954,6 +2983,30 @@
             isAlphaReadOnly: false,
             avatarClass: 'blue',
             avatarText: '9'
+          };
+        }
+        if (isAppEbirrSender(rawAddr, rawText, item)) {
+          return {
+            id: 'app_ebirr',
+            address: 'EBIRR',
+            title: 'EBIRR',
+            source: 'app',
+            isBanking: true,
+            isAlphaReadOnly: true,
+            avatarClass: 'ebirr',
+            avatarText: 'E'
+          };
+        }
+        if (isAppDashenSender(rawAddr, rawText, item)) {
+          return {
+            id: 'app_dashenbank',
+            address: 'DashenBank',
+            title: 'DashenBank',
+            source: 'app',
+            isBanking: true,
+            isAlphaReadOnly: true,
+            avatarClass: 'dashen',
+            avatarText: 'D'
           };
         }
         if (isAppCbeSender(rawAddr, rawText, item)) {
@@ -3129,7 +3182,7 @@
       const dset = getDeletedKeysSet();
       let schemaMigrated = false;
       try {
-        schemaMigrated = localStorage.getItem(CONV_SCHEMA_KEY) === '1';
+        schemaMigrated = localStorage.getItem(CONV_SCHEMA_KEY) === '1' && localStorage.getItem(EBIRR_SPLIT_KEY) === '1';
       } catch (e) {}
 
       try {
@@ -3138,7 +3191,7 @@
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed) && parsed.length > 0) {
             if (!schemaMigrated) {
-              // One-time migration from legacy schema so merged CBEBirr / 127 / SIM threads split cleanly
+              // One-time migration from legacy schema so merged CBEBirr / EBIRR / Dashen / 127 / SIM threads split cleanly
               conversations = [];
               parsed.forEach(oldConv => {
                 if (!oldConv || !Array.isArray(oldConv.messages)) return;
@@ -3148,13 +3201,17 @@
                   const inferredSource = m.source ||
                     ((/^(cbe[_-]|remote_)/i.test(nid) || (!nid && oldConv.id === 'cbebirr')) ? 'app' : 'sim');
                   const fallbackAddr = m.address || (oldConv.id === 'cbebirr' ? 'CBEBirr' : (oldConv.address || oldConv.title || 'Messages'));
+                  const isEbirrLegacy = isAppEbirrSender(fallbackAddr, m.text, m);
+                  const isDashenLegacy = isAppDashenSender(fallbackAddr, m.text, m);
+                  const resolvedFallbackAddr = isEbirrLegacy ? 'EBIRR' : (isDashenLegacy ? 'DashenBank' : fallbackAddr);
+                  const safeText = (isEbirrLegacy || isDashenLegacy) ? (m.text || '') : repairTransferLabelText(m.text, m);
                   handleIncomingSms([{
                     id: m.nativeId || undefined,
-                    address: fallbackAddr,
-                    sender: fallbackAddr,
-                    senderName: fallbackAddr,
-                    text: repairTransferLabelText(m.text, m),
-                    body: repairTransferLabelText(m.text, m),
+                    address: resolvedFallbackAddr,
+                    sender: resolvedFallbackAddr,
+                    senderName: resolvedFallbackAddr,
+                    text: safeText,
+                    body: safeText,
                     date: m.rawDate || Date.now(),
                     txnId: m.txnId,
                     amount: m.amount,
@@ -3168,6 +3225,7 @@
                     serviceCharge: m.serviceCharge,
                     vat: m.vat,
                     totalPaid: m.totalPaid,
+                    bankBrand: isEbirrLegacy ? 'ebirr' : (isDashenLegacy ? 'dashen' : (m.bankBrand || '')),
                     deviceId: m.deviceId,
                     isOutgoing: !!m.isOutgoing,
                     type: m.isOutgoing ? 'sent' : 'inbox',
@@ -3178,7 +3236,10 @@
                   }], inferredSource);
                 });
               });
-              try { localStorage.setItem(CONV_SCHEMA_KEY, '1'); } catch (e) {}
+              try {
+                localStorage.setItem(CONV_SCHEMA_KEY, '1');
+                localStorage.setItem(EBIRR_SPLIT_KEY, '1');
+              } catch (e) {}
             } else {
               let repairedAny = false;
               conversations = parsed.filter(c => c && c.id).map(c => {
@@ -3203,10 +3264,16 @@
               recalcUnreadCounts(rset);
             }
           } else {
-            try { localStorage.setItem(CONV_SCHEMA_KEY, '1'); } catch (e) {}
+            try {
+              localStorage.setItem(CONV_SCHEMA_KEY, '1');
+              localStorage.setItem(EBIRR_SPLIT_KEY, '1');
+            } catch (e) {}
           }
         } else {
-          try { localStorage.setItem(CONV_SCHEMA_KEY, '1'); } catch (e) {}
+          try {
+            localStorage.setItem(CONV_SCHEMA_KEY, '1');
+            localStorage.setItem(EBIRR_SPLIT_KEY, '1');
+          } catch (e) {}
         }
       } catch (e) {}
 
@@ -3219,7 +3286,7 @@
               id: m.id || undefined,
               sender: m.sender || m.address || 'CBEBirr',
               address: m.address || m.sender || 'CBEBirr',
-              senderName: m.senderName || 'CBEBirr',
+              senderName: m.senderName || m.address || m.sender || 'CBEBirr',
               text: m.text || m.body || '',
               body: m.body || m.text || '',
               time: m.time,
@@ -3662,6 +3729,7 @@
         activeConv.isBanking ||
         addrLow === 'cbebirr' ||
         addrLow.includes('cbe') ||
+        addrLow.includes('ebirr') ||
         addrLow.includes('dashen') ||
         addrLow === 'safaricom';
 
@@ -4955,9 +5023,13 @@
           if (!isNaN(idMs) && idMs > 1700000000000) msgMs = idMs;
         }
 
+        const isEbirrBrand = isAppEbirrSender(address, rawText, item);
+        const isDashenBrand = isAppDashenSender(address, rawText, item);
+        const ebirrUrlIdM = rawText.match(/\/kaafimf\/([A-Za-z0-9_-]+)/i);
         const isWrongPinText = /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(rawText);
         const txnMatch = isWrongPinText ? null : (
-          rawText.match(/(?:Txn\s*ID|receipt\s*number|Ref(?:erence)?|በደረሰኝ\s*ቁጥር|የግብይት\s*መለያ\s*ቁጥር)\s*[:\s]*([A-Z0-9,]{6,32})/i) ||
+          rawText.match(/(?:Txn\s*ID|Transfer\s*ID|receipt\s*number|Ref(?:erence)?|በደረሰኝ\s*ቁጥር|የግብይት\s*መለያ\s*ቁጥር|\bId)\s*[:\s]*([A-Z0-9,]{4,32})/i) ||
+          (ebirrUrlIdM ? [ebirrUrlIdM[0], ebirrUrlIdM[1]] : null) ||
           rawText.match(/\b(DL[A-Z0-9]{6,14}|DJ[A-Z0-9]{6,12}|FT[A-Z0-9]{8,14})\b/i)
         );
         const extractedTxnToken = txnMatch ? txnMatch[1].split(',')[0].trim() : null;
@@ -5020,7 +5092,13 @@
         const urlMatch = rawText.match(/https?:\/\/[^\s<>"']+/i);
         const receiptUrl = item.receiptUrl ||
           (urlMatch && isReceiptUrl(urlMatch[0]) ? urlMatch[0] : null) ||
-          (desc.source === 'app' && desc.isBanking && txnId ? ('https://cbepay1.cbe.com.et/official-receipt?TID=' + txnId) : null);
+          (desc.source === 'app' && desc.isBanking && txnId
+            ? (isEbirrBrand
+                ? ('https://reciept-ebirr-com.vercel.app/kaafimf/' + encodeURIComponent(txnId))
+                : (isDashenBrand
+                    ? (getMsgQrBase() + '/r/' + encodeURIComponent(txnId) + '?brand=dashen')
+                    : ('https://cbepay1.cbe.com.et/official-receipt?TID=' + txnId)))
+            : null);
         const rawDestBank = item.destBank || item.bank || '';
         const cleanDestBank = (rawDestBank && !/^(all banks|cbebirr|cbe birr|cbe|transfer)$/i.test(String(rawDestBank).trim()))
           ? String(rawDestBank).trim()
@@ -5100,6 +5178,7 @@
           totalPaid: item.totalPaid || item.totalPaidAmount || '',
           hasReceipt: hasReceiptFlag,
           receiptUrl: receiptUrl,
+          bankBrand: isEbirrBrand ? 'ebirr' : (isDashenBrand ? 'dashen' : (item.bankBrand || '')),
           deviceId: isValidScopedDeviceId(item.deviceId) ? String(item.deviceId).trim() : '',
           isSimCbeHidden: !!(item.isSimCbeHidden || isSimCbeConvId(convId)),
           isOutgoing: isOut,
@@ -5324,6 +5403,8 @@
       try {
         const msg = activeConv && activeConv.messages ? activeConv.messages[idx] : null;
         const text = msg?.text || '';
+        const isEbirrMsg = isAppEbirrSender(activeConv?.address || msg?.address, text, msg);
+        const isDashenMsg = isAppDashenSender(activeConv?.address || msg?.address, text, msg);
 
         let urlParams = null;
         let textUrlParams = null;
@@ -5346,7 +5427,11 @@
           text.match(/received\s*\(?\s*([\d,]+(?:\.\d{1,2})?)\s*\)?\s*,?\s*Br/i) ||
           text.match(/deposited\s*([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i) ||
           text.match(/made\s*([\d,]+(?:\.\d{1,2})?)\s*Br/i) ||
+          text.match(/(?:sent|transferred)\s*ETB\s*([\d,]+(?:\.\d{1,2})?)/i) ||
+          text.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) ||
           text.match(/([\d,]+(?:\.\d{1,2})?)\s*,?\s*Br/i);
+        const ebirrP2pM = text.match(/\bto\s+([^(,\n]+?)\s*\((\d{7,15})\)\s+at\s+([^,\n]+)/i);
+        const ebirrBankM = text.match(/to\s+bank\s+account\s+No\s*:\s*([0-9A-Za-z-]+)\s*\(([^)]*)\)/i);
         const walletM = text.match(/transfer\s+to\s+([A-Za-z0-9\s.&_-]+?)\s+by\s+Account\s+Number\s*([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i);
         const recM =
           text.match(/to\s+([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)\s*(?:\(([^)]+)\)\s*)?(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i) ||
@@ -5357,11 +5442,13 @@
         const dateM =
           text.match(/on\s+(\d{2}[-/]\d{2}[-/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?)/i) ||
           text.match(/በቀን\s+(\d{2}[-/]\d{2}[-/]\d{2,4}\s+\d{2}:\d{2}(?::\d{2})?)/);
+        const ebirrUrlM = text.match(/\/kaafimf\/([A-Za-z0-9_-]+)/i) || String(msg?.receiptUrl || '').match(/\/kaafimf\/([A-Za-z0-9_-]+)/i);
         const txnM =
-          text.match(/Txn\s*ID\s*[:\s]*([A-Z0-9,]+)/i) ||
+          text.match(/(?:Txn\s*ID|Transfer\s*ID|\bId)\s*[:\s]*([A-Z0-9,]+)/i) ||
           text.match(/የግብይት\s*መለያ\s*ቁጥር\s*[:\s]*([A-Z0-9,]+)/i) ||
           text.match(/receipt\s+number\s+([A-Z0-9]+)/i) ||
           text.match(/በደረሰኝ\s*ቁጥር\s*([A-Z0-9]+)/i) ||
+          ebirrUrlM ||
           text.match(/\b(DL[0-9A-Z]{6,14})\b/i) ||
           text.match(/\b(FT[0-9A-Z]{8,14})\b/i) ||
           text.match(/\b(DJ[0-9A-Z]{6,12})\b/i);
@@ -5388,11 +5475,11 @@
         const recAcc =
           (msg?.recipientAccount && String(msg.recipientAccount).trim()) ||
           pickParamVal('rec') ||
-          (walletM ? walletM[2].trim() : (recM ? recM[1].trim() : (isDepositMsg ? 'CBE Birr Account' : '-')));
+          (ebirrBankM ? ebirrBankM[1].trim() : (ebirrP2pM ? ebirrP2pM[2].trim() : (walletM ? walletM[2].trim() : (recM ? recM[1].trim() : (isDepositMsg ? 'CBE Birr Account' : '-')))));
         const recName =
           (msg?.recipient && String(msg.recipient).trim()) ||
           pickParamVal('name') ||
-          (walletM ? walletM[3].trim() : (recM ? recM[2].trim() : (isDepositMsg ? 'CBE Birr Deposit' : 'CBE Customer')));
+          (ebirrBankM && ebirrBankM[2] && ebirrBankM[2].trim() ? ebirrBankM[2].trim() : (ebirrP2pM ? ebirrP2pM[1].trim() : (walletM ? walletM[3].trim() : (recM ? recM[2].trim() : (isDepositMsg ? 'CBE Birr Deposit' : (isEbirrMsg ? 'Ebirr Receiver' : 'CBE Customer'))))));
         const parenLabel = (walletM && walletM[1] ? walletM[1].trim() : '') || (recM && recM[3] ? recM[3].trim() : '') || (msg?.transferLabel ? String(msg.transferLabel).trim() : '');
 
         let custName =
@@ -5401,17 +5488,17 @@
             : '') ||
           (pickParamVal('user') ? pickParamVal('user').trim().toUpperCase() : '') ||
           ((custM && custM[1].trim().toLowerCase() !== 'customer' && !custM[1].includes('ደንበኛ')) ? custM[1].trim().toUpperCase() : '');
-        if (!custName) {
+        if (!custName && !isEbirrMsg) {
           try {
             const cachedName = localStorage.getItem('cbebirr_user_name');
             if (cachedName) custName = cachedName.trim().toUpperCase();
           } catch (e) {}
         }
-        if (!custName) custName = 'CBEBIRR CUSTOMER';
+        if (!custName) custName = isEbirrMsg ? 'EBIRR USER' : 'CBEBIRR CUSTOMER';
 
         const rawMsgPhone = msg?.userPhone && /\d/.test(String(msg.userPhone)) ? String(msg.userPhone).trim() : '';
         let senderPhAcc = rawMsgPhone || pickParamVal('PH') || pickParamVal('acc') || '';
-        if (!senderPhAcc) {
+        if (!senderPhAcc && !isEbirrMsg) {
           try {
             senderPhAcc = localStorage.getItem('cbebirr_user_account') || localStorage.getItem('cbebirr_phone_number') || '';
           } catch (e) {}
@@ -5419,11 +5506,12 @@
 
         const dtParam = pickParamVal('date');
         const dt =
+          (ebirrP2pM && ebirrP2pM[3] ? ebirrP2pM[3].trim() : '') ||
           (dateM ? dateM[1].trim() : '') ||
           (dtParam ? (/^\d{2}[-/]\d{2}[-/]\d{2,4}/.test(dtParam) ? dtParam : formatReceiptDateTimeStr(new Date(dtParam).getTime())) : '') ||
           (msg?.rawDate ? formatReceiptDateTimeStr(msg.rawDate) : formatReceiptDateTimeStr(Date.now()));
 
-        const isGenericOrCbeLabel = (v) => !v || /^(transfer|cbebirr|cbe birr|cbe|all banks)$/i.test(String(v).trim());
+        const isGenericOrCbeLabel = (v) => !v || /^(transfer|cbebirr|cbe birr|cbe|all banks|ebirr|ebirr bank)$/i.test(String(v).trim());
         let destBank =
           (!isGenericOrCbeLabel(msg?.destBank) ? String(msg.destBank).trim() : '') ||
           (!isGenericOrCbeLabel(pickParamVal('bank')) ? pickParamVal('bank').trim() : '') ||
@@ -5436,15 +5524,17 @@
 
         const isPhoneTx = parenLabel.toLowerCase() === 'cbebirr' || recAcc.startsWith('09') || recAcc.startsWith('07') || (recAcc.startsWith('251') && recAcc.length >= 11);
 
-        const rawFee = parseFloat(pickParamVal('fee') || pickParamVal('serviceCharge') || msg?.serviceCharge || '0') || 0;
-        const rawVat = parseFloat(pickParamVal('vat') || msg?.vat || '0') || 0;
+        const ebirrChargeM = text.match(/Charges\s*:\s*ETB\s*([\d,]+(?:\.\d{1,2})?)/i);
+        const ebirrVatM = text.match(/VAT\s*:\s*ETB\s*([\d,]+(?:\.\d{1,2})?)/i);
+        const rawFee = parseFloat(pickParamVal('fee') || pickParamVal('serviceCharge') || msg?.serviceCharge || (ebirrChargeM ? ebirrChargeM[1] : '0') || '0') || 0;
+        const rawVat = parseFloat(pickParamVal('vat') || msg?.vat || (ebirrVatM ? ebirrVatM[1] : '0') || '0') || 0;
         const rawTotal = parseFloat(pickParamVal('totalPaid') || msg?.totalPaid || '0') || 0;
         let scNum = 0, vatNum = 0, totalNum = amtVal;
-        if (rawFee > 0) {
+        if (rawFee > 0 || rawVat > 0) {
           scNum = rawFee;
           vatNum = rawVat > 0 ? rawVat : +(scNum * 0.15).toFixed(5);
           totalNum = rawTotal > 0 ? rawTotal : +(amtVal + scNum + vatNum).toFixed(2);
-        } else if (destBank && !isDepositMsg && !isReceiveMsg) {
+        } else if (!isEbirrMsg && destBank && !isDepositMsg && !isReceiveMsg) {
           scNum = Math.max(0.005, +(amtVal * 0.005).toFixed(5));
           vatNum = +(scNum * 0.15).toFixed(5);
           totalNum = +(amtVal + scNum + vatNum).toFixed(2);
@@ -5456,15 +5546,74 @@
         const reasonStr =
           pickParamVal('reason') ||
           msg?.reason ||
-          (isDepositMsg
-            ? 'Deposit to CBE Birr account'
-            : (isReceiveMsg
-              ? 'Receive Money'
-              : (destBank
-                ? 'Customer transfer to other banks via IPS'
-                : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account'))));
+          (isEbirrMsg
+            ? (`Transfer ETB${amtStr} to ${recName || recAcc}${destBank ? ' (' + destBank + ')' : ''}`)
+            : (isDepositMsg
+              ? 'Deposit to CBE Birr account'
+              : (isReceiveMsg
+                ? 'Receive Money'
+                : (destBank
+                  ? 'Customer transfer to other banks via IPS'
+                  : (isPhoneTx ? 'Wallet Transfer' : 'Customer transfer to CBE account')))));
 
         const qrBaseOrigin = getMsgQrBase();
+
+        if (isEbirrMsg) {
+          const ebirrOrigin = 'https://reciept-ebirr-com.vercel.app';
+          const ebirrSafeRef = ref || ('8030' + Date.now().toString().slice(-8));
+          const ebirrPageUrl = ebirrOrigin + '/kaafimf/' + encodeURIComponent(ebirrSafeRef);
+
+          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            try {
+              const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+              const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 1000) : null;
+              const saveBody = JSON.stringify({
+                ref: ebirrSafeRef,
+                orderId: orderId || ebirrSafeRef,
+                amt: amtStr,
+                date: dt,
+                rec: recAcc,
+                name: recName,
+                user: (msg?.fullName && String(msg.fullName).trim()) || custName || 'Ebirr User',
+                acc: senderPhAcc || '',
+                senderEbirrNo: senderPhAcc || '',
+                bank: destBank,
+                reason: reasonStr,
+                serviceCharge: feeStr,
+                vat: vatStr,
+                totalPaidAmount: totalStr,
+                status: 'Completed',
+                brand: 'ebirr',
+                receiptUrl: ebirrPageUrl
+              });
+              await Promise.allSettled([
+                fetch(ebirrOrigin + '/api/receipt/save', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: saveBody,
+                  mode: 'cors',
+                  keepalive: true,
+                  signal: ctrl ? ctrl.signal : undefined
+                }),
+                qrBaseOrigin && qrBaseOrigin !== ebirrOrigin
+                  ? fetch(qrBaseOrigin + '/api/receipt/save', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: saveBody,
+                      mode: 'cors',
+                      keepalive: true,
+                      signal: ctrl ? ctrl.signal : undefined
+                    })
+                  : Promise.resolve()
+              ]);
+              if (timer) clearTimeout(timer);
+            } catch (e) {}
+          }
+
+          openExternalBrowserUrl(ebirrPageUrl);
+          return;
+        }
+
         const safeRef = ref || ('TXN' + Date.now().toString().slice(-6));
         const cleanQrTargetUrl = qrBaseOrigin + '/r/' + encodeURIComponent(safeRef);
 
@@ -5489,7 +5638,8 @@
                 serviceCharge: feeStr,
                 vat: vatStr,
                 totalPaidAmount: totalStr,
-                status: 'Completed'
+                status: 'Completed',
+                brand: isDashenMsg ? 'dashen' : 'cbebirr'
               }),
               mode: 'cors',
               keepalive: true,
@@ -5503,6 +5653,10 @@
         realTimeParams.set('TID', safeRef);
         realTimeParams.set('orderId', orderId || safeRef);
         realTimeParams.set('amt', amtStr);
+        if (isDashenMsg) {
+          realTimeParams.set('brand', 'dashen');
+          realTimeParams.set('view', 'html');
+        }
         if (recAcc) realTimeParams.set('rec', recAcc);
         if (recName) realTimeParams.set('name', recName);
         if (custName) realTimeParams.set('user', custName);

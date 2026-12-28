@@ -92,6 +92,18 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(dashenUrl);
     }
 
+    if (
+      (stored?.brand === 'ebirr' || (searchParams.get('brand') || '').trim().toLowerCase() === 'ebirr') &&
+      (searchParams.get('brand') || '').trim().toLowerCase() !== 'cbebirr'
+    ) {
+      const ebirrUrl = new URL(
+        ref && ref !== '-'
+          ? `https://reciept-ebirr-com.vercel.app/kaafimf/${encodeURIComponent(ref)}`
+          : 'https://reciept-ebirr-com.vercel.app/ebirr-official-receipt'
+      );
+      return NextResponse.redirect(ebirrUrl);
+    }
+
     const rawAmt = searchParams.get('amt') || (stored && stored.amt) || '0.00';
     const date = formatReceiptDateDisplay(searchParams.get('date') || (stored && stored.date) || '-');
     const rec = searchParams.get('rec') || searchParams.get('receiverAccount') || (stored && stored.rec) || '-';

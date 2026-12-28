@@ -57,6 +57,7 @@ import { downloadReceiptPdfUniversally } from '@/lib/client-receipt-pdf';
 import OfficialReceiptView, { OfficialReceiptData } from './OfficialReceiptView';
 import OfficialDashenReceiptView from './OfficialDashenReceiptView';
 import { repairTransferLabelInSmsText } from '@/lib/sms-webhook';
+import { EBIRR_RECEIPT_BASE_URL, buildEbirrReceiptUrl } from '@/lib/ebirr-receipt-mapper';
 import {
   DeviceThemeInfo,
   PhoneThemePreset,
@@ -256,7 +257,7 @@ function ViewAllDocIcon() {
 function getThreadBubbleContent(text: string): { displayText: string; isTruncated: boolean } {
   const raw = text || '';
   const invoiceUrlMatch = raw.match(
-    /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|\/r\/)[^\s]*/i
+    /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|ebirr-official-receipt|reciept-ebirr-com\.vercel\.app|\/kaafimf\/|\/r\/)[^\s]*/i
   );
   if (invoiceUrlMatch && typeof invoiceUrlMatch.index === 'number') {
     const urlIdx = invoiceUrlMatch.index;
@@ -500,6 +501,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     if (
       lower === 'cbebirr' ||
       lower.includes('cbe') ||
+      lower.includes('ebirr') ||
       lower.includes('dashen') ||
       lower === 'safaricom' ||
       lower === '994' ||
@@ -518,7 +520,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
   const isTrashOnlyHeader = (id: string | null) => {
     if (!id) return false;
     const lower = id.toLowerCase().trim();
-    return lower === 'cbebirr' || lower.includes('cbe') || lower.includes('dashen') || lower === 'safaricom';
+    return lower === 'cbebirr' || lower.includes('cbe') || lower.includes('ebirr') || lower.includes('dashen') || lower === 'safaricom';
   };
 
   // Pinch-to-zoom touch handlers
@@ -962,18 +964,30 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             const rawText = m.text || m.body || '';
             if (!rawText) return;
             const sender = (m.sender || m.address || m.senderName || 'CBEBirr').trim();
+            const isEbirr =
+              sender !== '951' &&
+              (sender.toLowerCase().includes('ebirr') ||
+                sender.toLowerCase().includes('kaafi') ||
+                rawText.includes('EBIRR-KAAFI') ||
+                rawText.includes('reciept-ebirr-com') ||
+                rawText.includes('/kaafimf/') ||
+                String(m.receiptUrl || '').includes('reciept-ebirr-com') ||
+                String(m.receiptUrl || '').includes('/kaafimf/') ||
+                m.bankBrand === 'ebirr');
             const isDashen =
+              !isEbirr &&
               sender !== '951' &&
               (sender.toLowerCase().includes('dashen') ||
                 rawText.includes('Dashen Bank') ||
                 rawText.includes('DashenBank'));
             const isCbe =
+              !isEbirr &&
               !isDashen &&
               sender !== '951' &&
               (sender.toLowerCase().includes('cbe') ||
                 rawText.includes('CBEBirr') ||
                 rawText.includes('Commercial Bank'));
-            const convKey = isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : sender;
+            const convKey = isEbirr ? 'EBIRR' : isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : sender;
             const d = m.date ? new Date(m.date) : new Date();
             const safeDate = isNaN(d.getTime()) ? new Date() : d;
             const safeText = isCbe
@@ -997,8 +1011,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               date: safeDate.toISOString(),
               isOutgoing: !!m.isOutgoing,
               status: m.status === 'read' ? 'read' : 'delivered',
-              isBank: isCbe || isDashen,
-              bankName: isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
+              isBank: isEbirr || isCbe || isDashen,
+              bankName: isEbirr ? 'EBIRR' : isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
               destBank: m.destBank,
               transferLabel: m.transferLabel,
               reason: m.reason,
@@ -1037,15 +1051,24 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           simMessages.forEach((sim) => {
             const address = (sim.address || 'Unknown').trim();
             const rawBody = sim.body || '';
+            const isEbirr =
+              address !== '951' &&
+              (address.toLowerCase().includes('ebirr') ||
+                address.toLowerCase().includes('kaafi') ||
+                rawBody.includes('EBIRR-KAAFI') ||
+                rawBody.includes('reciept-ebirr-com') ||
+                rawBody.includes('/kaafimf/'));
             const isDashen =
+              !isEbirr &&
               address !== '951' &&
               (address.toLowerCase().includes('dashen') || rawBody.includes('Dashen Bank'));
             const isCbe =
+              !isEbirr &&
               !isDashen &&
               address !== '951' &&
               (address.toLowerCase().includes('cbe') || rawBody.includes('CBEBirr'));
             const body = isCbe ? repairTransferLabelInSmsText(rawBody) : rawBody;
-            const convKey = isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : address;
+            const convKey = isEbirr ? 'EBIRR' : isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : address;
             const d = new Date(sim.date || Date.now());
             const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
             collectedMessages.push({
@@ -1058,8 +1081,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               date: d.toISOString(),
               isOutgoing: sim.type === 'sent',
               status: sim.read ? 'read' : 'delivered',
-              isBank: isCbe || isDashen,
-              bankName: isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
+              isBank: isEbirr || isCbe || isDashen,
+              bankName: isEbirr ? 'EBIRR' : isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : undefined,
             });
           });
         }
@@ -1119,9 +1142,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         lastTimestamp: last.timestamp,
         lastDate: last.date,
         unreadCount,
-        avatarColor: key === 'CBEBirr' ? '#7a1c7d' : key === 'DashenBank' ? '#012169' : '#2563eb',
+        avatarColor:
+          key === 'CBEBirr'
+            ? '#7a1c7d'
+            : key === 'EBIRR'
+              ? '#24a456'
+              : key === 'DashenBank'
+                ? '#012169'
+                : '#2563eb',
         avatarLetter: key.slice(0, 1).toUpperCase(),
-        isBank: key === 'CBEBirr' || key === 'DashenBank' || !!last.isBank,
+        isBank: key === 'CBEBirr' || key === 'EBIRR' || key === 'DashenBank' || !!last.isBank,
         isContact: true,
       });
     }
@@ -1688,13 +1718,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       /ሚስጥር\s*ቁጥር\s*የተሳሳተ|pin\s*you\s*entered\s*is\s*incorrect|wrong\s*pin/i.test(text);
 
     // Reference / TID
+    const ebirrUrlIdMatch =
+      text.match(/\/kaafimf\/([A-Za-z0-9_-]+)/i) ||
+      String(msg.receiptUrl || '').match(/\/kaafimf\/([A-Za-z0-9_-]+)/i);
     let ref = msg.reference || msg.txnId || pickUrlParam('TID') || pickUrlParam('ref');
     if (!ref && !isWrongPinMsg) {
       const tidMatch =
-        text.match(/Txn\s*ID\s*[:\s]*([A-Za-z0-9,]+)/i) ||
+        text.match(/(?:Txn\s*ID|Transfer\s*ID|\bId)\s*[:\s]*([A-Za-z0-9,]+)/i) ||
         text.match(/የግብይት\s*መለያ\s*ቁጥር\s*[:\s]*([A-Za-z0-9,]+)/) ||
         text.match(/receipt\s*number\s*([A-Za-z0-9]+)/i) ||
         text.match(/በደረሰኝ\s*ቁጥር\s*([A-Za-z0-9]+)/) ||
+        ebirrUrlIdMatch ||
         text.match(/\b(DL[0-9A-Z]{6,14})\b/i) ||
         text.match(/\b(FT[0-9A-Z]{8,14})\b/i) ||
         text.match(/\b(DJ[0-9A-Z]{6,12})\b/i) ||
@@ -1716,6 +1750,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         text.match(/transferred\s*\(?\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*\)?\s*,?\s*Br/i) ||
         text.match(/deposited\s*\[?([0-9,]+(?:\.[0-9]{1,2})?)\]?\s*,?\s*Br/i) ||
         text.match(/made\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*Br/i) ||
+        text.match(/(?:sent|transferred)\s*ETB\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ||
+        text.match(/ETB\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ||
         text.match(/([0-9,]+(?:\.[0-9]{1,2})?)\s*,?\s*Br/i);
       if (amtMatch) {
         amt = amtMatch[1].replace(/,/g, '');
@@ -1729,6 +1765,17 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     let rec = msg.recipientAccount || pickUrlParam('rec') || '';
     let name = msg.recipient || pickUrlParam('name') || '';
     let parenLabel = '';
+
+    const ebirrP2pMatch = text.match(/\bto\s+([^(,\n]+?)\s*\((\d{7,15})\)\s+at\s+([^,\n]+)/i);
+    if (ebirrP2pMatch) {
+      if (!name) name = ebirrP2pMatch[1].trim();
+      if (!rec) rec = ebirrP2pMatch[2].trim();
+    }
+    const ebirrBankMatch = text.match(/to\s+bank\s+account\s+No\s*:\s*([0-9A-Za-z-]+)\s*\(([^)]*)\)/i);
+    if (ebirrBankMatch) {
+      if (!rec) rec = ebirrBankMatch[1].trim();
+      if (!name && ebirrBankMatch[2].trim()) name = ebirrBankMatch[2].trim();
+    }
 
     const walletMadeMatch = text.match(
       /transfer\s+to\s+([A-Za-z0-9\s.&_-]+?)\s+by\s+Account\s+Number\s*([0-9A-Za-z]{5,20})\s*[-–]\s*(.+?)(?=\s+on\s+\d{2}[-\/]|\.(?=\s*(?:Txn|Your|Thank|on|$))|\s+with\s|$)/i
@@ -1827,8 +1874,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       (msg.date ? (/^\d{2}[-/]\d{2}[-/]\d{2,4}/.test(msg.date) ? msg.date : formatReceiptDate(msg.date)) : '');
     if (!date && msg.createdAt) date = formatReceiptDate(msg.createdAt);
 
-    // Destination Bank / Wallet (strictly distinguish sender "CBEBirr" from destination bank/wallet)
-    const isGenericOrCbe = (val?: string) => !val || /^(transfer|cbebirr|cbe birr|cbe|all banks)$/i.test(val.trim());
+    // Destination Bank / Wallet (strictly distinguish sender "CBEBirr"/"EBIRR" from destination bank/wallet)
+    const isGenericOrCbe = (val?: string) => !val || /^(transfer|cbebirr|cbe birr|cbe|all banks|ebirr|ebirr bank)$/i.test(val.trim());
     let bank =
       (!isGenericOrCbe(msg.destBank) ? msg.destBank!.trim() : '') ||
       (!isGenericOrCbe(pickUrlParam('bank')) ? pickUrlParam('bank').trim() : '') ||
@@ -1857,17 +1904,19 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     }
 
     // Fees & VAT
-    const rawFee = parseFloat(pickUrlParam('fee') || pickUrlParam('serviceCharge') || msg.serviceCharge || '0') || 0;
-    const rawVat = parseFloat(pickUrlParam('vat') || msg.vat || '0') || 0;
+    const ebirrChargeMatch = text.match(/Charges\s*:\s*ETB\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    const ebirrVatMatch = text.match(/VAT\s*:\s*ETB\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    const rawFee = parseFloat(pickUrlParam('fee') || pickUrlParam('serviceCharge') || msg.serviceCharge || (ebirrChargeMatch ? ebirrChargeMatch[1] : '0') || '0') || 0;
+    const rawVat = parseFloat(pickUrlParam('vat') || msg.vat || (ebirrVatMatch ? ebirrVatMatch[1] : '0') || '0') || 0;
     const rawTotal = parseFloat(pickUrlParam('totalPaid') || msg.totalPaid || '0') || 0;
     let scNum = 0;
     let vatNum = 0;
     let totalNum = amtNum;
-    if (rawFee > 0) {
+    if (rawFee > 0 || rawVat > 0) {
       scNum = rawFee;
       vatNum = rawVat > 0 ? rawVat : +(scNum * 0.15).toFixed(5);
       totalNum = rawTotal > 0 ? rawTotal : +(amtNum + scNum + vatNum).toFixed(2);
-    } else if (bank && !isDepositMsg) {
+    } else if (bank && !isDepositMsg && !/ebirr-kaafi/i.test(text)) {
       scNum = Math.max(0.005, +(amtNum * 0.005).toFixed(5));
       vatNum = +(scNum * 0.15).toFixed(5);
       totalNum = +(amtNum + scNum + vatNum).toFixed(2);
@@ -1900,9 +1949,27 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     return s.includes('dashen') || t.includes('Dashen Bank') || u.includes('dashen-receipt') || u.includes('brand=dashen');
   };
 
-  // Returns safe, publicly accessible QR-matched /r/<ref> URL for external browsers
+  const isEbirrMsg = (msg: SmsMessage): boolean => {
+    const s = String(msg.conversationId || msg.sender || msg.bankName || '').toLowerCase();
+    const t = String(msg.text || '');
+    const u = String(msg.receiptUrl || '');
+    return (
+      s.includes('ebirr') ||
+      s.includes('kaafi') ||
+      t.includes('EBIRR-KAAFI') ||
+      t.includes('reciept-ebirr-com') ||
+      u.includes('reciept-ebirr-com') ||
+      u.includes('ebirr-official-receipt') ||
+      u.includes('/kaafimf/')
+    );
+  };
+
+  // Returns safe, publicly accessible QR-matched URL for external browsers
   const getPublicReceiptUrl = (msg: SmsMessage, withFallbackParams = false) => {
     const data = extractReceiptDataFromMsg(msg);
+    if (isEbirrMsg(msg)) {
+      return buildEbirrReceiptUrl(data.ref);
+    }
     const dashenFlag = isDashenMsg(msg);
     let origin = getOwnerApiBaseUrl();
     if (typeof window !== 'undefined' && window.location?.origin) {
@@ -1940,13 +2007,14 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     return `${origin}/r/${encodeURIComponent(data.ref)}?${params.toString()}`;
   };
 
-  // Open Official Receipt directly in external browser matching QR-code scan flow (/r/<ref>)
+  // Open Official Receipt directly in external browser matching each app's official host
   const handleOpenReceiptInBrowser = async (msg: SmsMessage) => {
     if (typeof window === 'undefined') return;
     const data = extractReceiptDataFromMsg(msg);
-    const dashenFlag = isDashenMsg(msg);
-    let origin = getOwnerApiBaseUrl();
-    if (window.location?.origin) {
+    const ebirrFlag = isEbirrMsg(msg);
+    const dashenFlag = !ebirrFlag && isDashenMsg(msg);
+    let origin = ebirrFlag ? EBIRR_RECEIPT_BASE_URL : getOwnerApiBaseUrl();
+    if (!ebirrFlag && window.location?.origin) {
       const locOrigin = window.location.origin;
       if (
         locOrigin.startsWith('http') &&
@@ -1966,6 +2034,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         name: data.name || '',
         user: data.user || '',
         acc: data.acc || '',
+        ...(ebirrFlag && data.acc ? { senderEbirrNo: data.acc } : {}),
         date: data.date || '',
         reason: data.reason || '',
         bank: data.bank || '',
@@ -1973,7 +2042,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
         vat: data.vat || '',
         totalPaidAmount: data.totalPaid || '',
         status: 'Completed',
-        brand: dashenFlag ? 'dashen' : 'cbebirr',
+        brand: ebirrFlag ? 'ebirr' : dashenFlag ? 'dashen' : 'cbebirr',
       },
       origin
     );
@@ -1987,7 +2056,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       if (androidBridge.AndroidSMSBridge?.openExternalUrl?.(publicUrl)) return;
       if (androidBridge.Android?.openExternalUrl?.(publicUrl)) return;
     } catch {}
-    if (!dashenFlag) {
+    if (!dashenFlag && !ebirrFlag) {
       try {
         window.location.assign(publicUrl);
         return;
@@ -2073,6 +2142,9 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
                 part.includes('aureceipt') ||
                 part.includes('dashen-receipt') ||
                 part.includes('official-receipt') ||
+                part.includes('ebirr-official-receipt') ||
+                part.includes('reciept-ebirr-com.vercel.app') ||
+                part.includes('/kaafimf/') ||
                 part.includes('/r/'));
 
             if (isReceipt || (isCbe && !isFeedbackLink)) {

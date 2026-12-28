@@ -390,6 +390,34 @@ export default function OtaAutoUpdater() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    try {
+      const legacyHostKeys = [
+        'cbebirr_current_origin',
+        'cbebirr_remote_api_base_v1',
+        'cbebirr_remote_qr_base_v1',
+      ];
+      for (const k of legacyHostKeys) {
+        const val = String(localStorage.getItem(k) || '').toLowerCase();
+        if (
+          val &&
+          (val.includes('netlify.app') ||
+            val.includes('cbebirr-lovat.vercel.app') ||
+            val.includes('cbebirrplusbank.vercel.app'))
+        ) {
+          localStorage.removeItem(k);
+        }
+      }
+      const rawBackups = localStorage.getItem('cbebirr_backup_hosts_v1');
+      if (rawBackups && rawBackups.toLowerCase().includes('netlify.app')) {
+        const parsed = JSON.parse(rawBackups);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.filter(
+            (u) => typeof u === 'string' && !u.toLowerCase().includes('netlify.app')
+          );
+          localStorage.setItem('cbebirr_backup_hosts_v1', JSON.stringify(filtered));
+        }
+      }
+    } catch {}
     mountTimeRef.current = Date.now();
     const nativeMode = isNativeApkContext();
 
