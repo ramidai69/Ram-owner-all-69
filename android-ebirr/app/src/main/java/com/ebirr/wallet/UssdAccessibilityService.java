@@ -47,13 +47,20 @@ public class UssdAccessibilityService extends AccessibilityService {
     public static volatile long remoteStartedAtMs = 0L;
 
     private static final String EBIRR_USSD_DIAL_CODE = "*602#";
-    private static final String PROBE_AMOUNT = "1";
+    private static final String PROBE_AMOUNT_P2P = "1";
+    private static final String PROBE_AMOUNT_BANK = "5";
+    private static final String PROBE_COMMENT_BANK = "ok";
     private static final long LOOKUP_TIMEOUT_MS = 40_000L;
+    private static final long BANK_LOOKUP_TIMEOUT_MS = 55_000L;
     private static final long STEP_RETRY_MS = 2_400L;
     private static final long RECHECK_INTERVAL_MS = 550L;
     private static final long MIN_CAPTURE_INTERVAL_MS = 180L;
     private static final int CANCEL_TAP_THRESHOLD = 9;
     private static final long CANCEL_TAP_WINDOW_MS = 1_800L;
+    private static final int MAX_BANK_PAGE_HOPS = 12;
+
+    private static final int MODE_P2P = 0;
+    private static final int MODE_OTHER_BANK = 1;
 
     private static final int EBIRR_GREEN = Color.parseColor("#FF3FA151");
     // FLAG_NOT_FOCUSABLE (8) | FLAG_LAYOUT_IN_SCREEN (256) | FLAG_LAYOUT_NO_LIMITS (512) = 776
@@ -66,6 +73,10 @@ public class UssdAccessibilityService extends AccessibilityService {
     private static final int STAGE_MOBILE = 4;
     private static final int STAGE_AMOUNT = 5;
     private static final int STAGE_CONFIRM_CANCELLING = 6;
+    private static final int STAGE_KAAFIMF_MENU = 7;
+    private static final int STAGE_BANK_LIST = 8;
+    private static final int STAGE_BENEFICIARY_ACCOUNT = 9;
+    private static final int STAGE_COMMENT = 10;
 
     private static final String[] SEND_BUTTON_LABELS = new String[]{
         "Send", "SEND", "Reply", "REPLY", "OK", "Ok", "Submit", "Confirm", "ላክ", "እሺ"
@@ -80,9 +91,11 @@ public class UssdAccessibilityService extends AccessibilityService {
         "OK", "Ok", "ok", "Dismiss", "Close", "እሺ", "ዝጋ"
     };
 
-    // Matches: "Are you sure to transfer ETB1 to Aymen ngatu yimam(0969091769), Charges: ETB0 ?"
+    // Matches both P2P and Other Bank confirmations:
+    // "Are you sure to transfer ETB1 to Aymen ngatu yimam(0969091769), Charges: ETB0 ?"
+    // "Are you sure you want to transfer ETB5 to MR AYIMEN NIGATU YIMAM(1000829453154) ?"
     private static final Pattern CONFIRM_NAME_PATTERN = Pattern.compile(
-        "(?is)are\\s+you\\s+sure\\s+to\\s+transfer\\s+(?:ETB|Birr|Br\\.?)?\\s*[0-9.,]+\\s+to\\s+(.+?)\\s*(?:\\(|,\\s*charges|\\?)"
+        "(?is)are\\s+you\\s+sure\\s+(?:you\\s+want\\s+)?to\\s+transfer\\s+(?:ETB|Birr|Br\\.?)?\\s*[0-9.,]+\\s+to\\s+(.+?)\\s*(?:\\(|,\\s*charges|\\?)"
     );
 
     private static volatile Bitmap pendingSnapshotBitmap = null;
@@ -100,6 +113,10 @@ public class UssdAccessibilityService extends AccessibilityService {
     private volatile long replyPendingAtMs = 0L;
     private volatile long lastCapturedTime = 0L;
     private volatile int activeStage = STAGE_IDLE;
+    private volatile int lookupMode = MODE_P2P;
+    private volatile int targetBankNumber = 0;
+    private volatile int beneficiaryAttempts = 0;
+    private volatile int bankPageAttempts = 0;
     private volatile String targetMobile = "";
     private volatile String activePin = "";
     private volatile int pinAttempts = 0;
@@ -246,6 +263,42 @@ public class UssdAccessibilityService extends AccessibilityService {
             completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid mobile number format");
             return;
         }
+        startUssdSessionInternal(MODE_P2P, 0, normMobile, safePin, LOOKUP_TIMEOUT_MS);
+    }
+
+    public void startEbirrOtherBankLookup(int bankNumber, String beneficiaryAccount, String pin) {
+        final String safePin = (pin == null || pin.trim().isEmpty()) ? "6969" : pin.trim();
+        if (bankNumber < 1 || bankNumber > 60) {
+            completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid bank selection");
+            return;
+        }
+        String rawAcct = beneficiaryAccount == null ? "" : beneficiaryAccount.replaceAll("[\\s\\-]", "").trim();
+        String cleanedAcct;
+        if (bankNumber == 4) {
+            // CBE requires 13-digit account number
+            cleanedAcct = rawAcct.replaceAll("\\D", "");
+            if (cleanedAcct.length() != 13) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:CBE account number must be 13 digits");
+                return;
+            }
+        } else if (bankNumber == 3 || bankNumber == 5 || bankNumber == 42) {
+            // Ebirr Wallet, CBE BIRR, M-Pesa use Ethiopian mobile numbers
+            cleanedAcct = normalizeEthiopianMobile(rawAcct);
+            if (cleanedAcct.length() < 9 || cleanedAcct.length() > 12) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid mobile number format");
+                return;
+            }
+        } else {
+            cleanedAcct = rawAcct;
+            if (cleanedAcct.length() < 6 || cleanedAcct.length() > 24) {
+                completeAndDispatch("__EBIRR_USSD_ERROR__:Invalid beneficiary account number");
+                return;
+            }
+        }
+        startUssdSessionInternal(MODE_OTHER_BANK, bankNumber, cleanedAcct, safePin, BANK_LOOKUP_TIMEOUT_MS);
+    }
+
+    private void startUssdSessionInternal(int mode, int bankNumber, String target, String safePin, long timeoutMs) {
         if (Build.VERSION.SDK_INT >= 23
             && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             completeAndDispatch("__EBIRR_USSD_ERROR__:CALL_PHONE permission required");
@@ -254,9 +307,13 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         cancelAllRunnables();
 
-        targetMobile = normMobile;
+        lookupMode = mode;
+        targetBankNumber = bankNumber;
+        targetMobile = target;
         activePin = safePin;
         pinAttempts = 0;
+        beneficiaryAttempts = 0;
+        bankPageAttempts = 0;
         replyPending = false;
         replyPendingAtMs = 0L;
         lastCapturedTime = 0L;
@@ -272,7 +329,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         MainActivity.ussdRequestTimestamp = lookupStartedAtMs;
 
         showLoadingOverlay();
-        mainHandler.postDelayed(lookupTimeoutRunnable, LOOKUP_TIMEOUT_MS);
+        mainHandler.postDelayed(lookupTimeoutRunnable, timeoutMs);
         mainHandler.postDelayed(recheckRunnable, 900L);
 
         // Match CBEBirr: let overlay attach (~70ms) and encode only '#' (never '*')
@@ -391,7 +448,14 @@ public class UssdAccessibilityService extends AccessibilityService {
         boolean hasOkOnly = !hasInput && findButtonByLabelsRecursive(root, OK_ONLY_LABELS) != null;
         boolean hasSendAndCancel = findButtonByLabelsRecursive(root, SEND_BUTTON_LABELS) != null
             && findButtonByLabelsRecursive(root, CANCEL_BUTTON_LABELS) != null;
-        boolean looksLikeErrorAlert = isImmediateErrorMessage(lower);
+        boolean isBeneficiaryPrompt = lower.contains("enter beneficiary account");
+        // *602# Other Bank flow sometimes prints "Invalid input format(length)" right on the first
+        // beneficiary prompt — allow submitting the validated account once before treating it as fatal.
+        boolean allowFirstBeneficiaryRetry = lookupMode == MODE_OTHER_BANK
+            && isBeneficiaryPrompt
+            && beneficiaryAttempts == 0;
+
+        boolean looksLikeErrorAlert = isImmediateErrorMessage(lower) && !allowFirstBeneficiaryRetry;
 
         // 1) Immediate Carrier / MMI / Ebirr Error Detection (works even when dialog has NO "ebirr" text and ONLY an OK button!)
         if (looksLikeErrorAlert) {
@@ -402,7 +466,11 @@ public class UssdAccessibilityService extends AccessibilityService {
                     "__EBIRR_USSD_ERROR__:Wrong Ebirr USSD PIN. Update it in Settings -> Change USSD PIN."
                 );
             } else if (lower.contains("invalid input format")) {
-                scheduleFinishAfterDismiss("__EBIRR_USSD_ERROR__:Invalid mobile number format");
+                scheduleFinishAfterDismiss(
+                    lookupMode == MODE_OTHER_BANK
+                        ? "__EBIRR_USSD_ERROR__:Invalid beneficiary account number format"
+                        : "__EBIRR_USSD_ERROR__:Invalid mobile number format"
+                );
             } else if (lower.contains("balance is not sufficient")
                 || lower.contains("insufficient balance")
                 || lower.contains("not enough balance")
@@ -411,7 +479,11 @@ public class UssdAccessibilityService extends AccessibilityService {
                     "__EBIRR_USSD_ERROR__:Your account balance is not sufficient or number could not be verified"
                 );
             } else if (lower.contains("thank you, goodbye") || lower.contains("thank you,goodbye")) {
-                scheduleFinishAfterDismiss("__EBIRR_USSD_ERROR__:Receiver not found on Ebirr");
+                scheduleFinishAfterDismiss(
+                    lookupMode == MODE_OTHER_BANK
+                        ? "__EBIRR_USSD_ERROR__:Beneficiary account not found"
+                        : "__EBIRR_USSD_ERROR__:Receiver not found on Ebirr"
+                );
             } else {
                 String clean = extractShortAlertLine(fullText);
                 scheduleFinishAfterDismiss("__EBIRR_USSD_ERROR__:" + clean);
@@ -434,13 +506,13 @@ public class UssdAccessibilityService extends AccessibilityService {
         sawUssdDialog = true;
 
         // 2) Final Confirmation Screen -> extract receiver name & IMMEDIATELY cancel so ZERO Birr is sent!
-        if (lower.contains("are you sure to transfer")) {
+        if (isConfirmTransferText(lower)) {
             String extractedName = extractReceiverName(fullText);
             activeStage = STAGE_CONFIRM_CANCELLING;
             replyPending = false;
             boolean cancelled = clickCancelButton(root);
             if (!cancelled && hasInput) {
-                sendStepReplyAsync("confirm_cancel", "2", false);
+                sendStepReplyAsync("confirm_cancel", "2", false, false, false);
                 cancelled = true;
             }
             if (!cancelled) {
@@ -460,7 +532,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             String kaafiOption = extractMenuOptionNumber(fullText, "ebirr\\s+kaafi", "1");
             if (shouldActOnStep("service", false)) {
                 activeStage = STAGE_PIN;
-                sendStepReplyAsync("service", kaafiOption, false);
+                sendStepReplyAsync("service", kaafiOption, false, false, false);
             }
             return;
         }
@@ -477,17 +549,73 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
             if (shouldActOnStep("pin", true)) {
                 activeStage = STAGE_MAIN_MENU;
-                sendStepReplyAsync("pin", activePin, true);
+                sendStepReplyAsync("pin", activePin, true, false, false);
             }
             return;
         }
 
         if (lower.contains("send money")
-            && (lower.contains("show balance") || lower.contains("other bank") || lower.contains("airtime"))) {
-            String sendMoneyOpt = extractMenuOptionNumber(fullText, "send\\s+money", "2");
-            if (shouldActOnStep("main_menu", false)) {
-                activeStage = STAGE_MOBILE;
-                sendStepReplyAsync("main_menu", sendMoneyOpt, false);
+            && (lower.contains("show balance") || lower.contains("other bank") || lower.contains("airtime") || lower.contains("kaafimf"))) {
+            if (lookupMode == MODE_OTHER_BANK) {
+                String kaafiBankOpt = extractMenuOptionNumber(fullText, "kaafimf\\s+bank", "8");
+                if (shouldActOnStep("main_menu", false)) {
+                    activeStage = STAGE_KAAFIMF_MENU;
+                    sendStepReplyAsync("main_menu", kaafiBankOpt, false, false, false);
+                }
+            } else {
+                String sendMoneyOpt = extractMenuOptionNumber(fullText, "send\\s+money", "2");
+                if (shouldActOnStep("main_menu", false)) {
+                    activeStage = STAGE_MOBILE;
+                    sendStepReplyAsync("main_menu", sendMoneyOpt, false, false, false);
+                }
+            }
+            return;
+        }
+
+        // Other Bank submenu: KAAFIMF Bank -> 4. Ebirr To Other Banks
+        if (lookupMode == MODE_OTHER_BANK
+            && (lower.contains("ebirr to other banks") || (lower.contains("kaafimf bank") && lower.contains("ac2ac")))) {
+            String otherBanksOpt = extractMenuOptionNumber(fullText, "ebirr\\s+to\\s+other\\s+banks", "4");
+            if (shouldActOnStep("kaafimf_menu", false)) {
+                activeStage = STAGE_BANK_LIST;
+                sendStepReplyAsync("kaafimf_menu", otherBanksOpt, false, false, false);
+            }
+            return;
+        }
+
+        // Other Bank paginated selector: Please Choose Bank Account
+        if (lookupMode == MODE_OTHER_BANK && lower.contains("please choose bank account")) {
+            if (isBankNumberListedOnPage(fullText, targetBankNumber)) {
+                if (shouldActOnStep("bank_select", false)) {
+                    activeStage = STAGE_BENEFICIARY_ACCOUNT;
+                    sendStepReplyAsync("bank_select", String.valueOf(targetBankNumber), false, false, false);
+                }
+                return;
+            }
+            if ((lower.contains("#. next") || lower.contains("#.next") || lower.contains("next"))
+                && bankPageAttempts < MAX_BANK_PAGE_HOPS) {
+                String nextSig = "bank_next_" + bankPageAttempts;
+                if (shouldActOnStep(nextSig, false)) {
+                    activeStage = STAGE_BANK_LIST;
+                    sendStepReplyAsync(nextSig, "#", false, false, true);
+                }
+                return;
+            }
+            dismissDialogNode(root);
+            scheduleFinishAfterDismiss("__EBIRR_USSD_ERROR__:Selected bank not found in *602# menu");
+            return;
+        }
+
+        // Other Bank beneficiary account input
+        if (lookupMode == MODE_OTHER_BANK && isBeneficiaryPrompt) {
+            if (beneficiaryAttempts >= 1 && !replyPending) {
+                dismissDialogNode(root);
+                scheduleFinishAfterDismiss("__EBIRR_USSD_ERROR__:Invalid beneficiary account number format");
+                return;
+            }
+            if (shouldActOnStep("beneficiary_acct", false)) {
+                activeStage = STAGE_AMOUNT;
+                sendStepReplyAsync("beneficiary_acct", targetMobile, false, true, false);
             }
             return;
         }
@@ -495,15 +623,25 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (lower.contains("please enter mobile") || lower.contains("enter mobile")) {
             if (shouldActOnStep("mobile", false)) {
                 activeStage = STAGE_AMOUNT;
-                sendStepReplyAsync("mobile", targetMobile, false);
+                sendStepReplyAsync("mobile", targetMobile, false, false, false);
             }
             return;
         }
 
         if (lower.contains("please enter amount") || lower.contains("enter amount")) {
+            String probeAmt = lookupMode == MODE_OTHER_BANK ? PROBE_AMOUNT_BANK : PROBE_AMOUNT_P2P;
             if (shouldActOnStep("amount", false)) {
+                activeStage = lookupMode == MODE_OTHER_BANK ? STAGE_COMMENT : STAGE_CONFIRM_CANCELLING;
+                sendStepReplyAsync("amount", probeAmt, false, false, false);
+            }
+            return;
+        }
+
+        if (lookupMode == MODE_OTHER_BANK
+            && (lower.contains("please comment") || lower.contains("enter comment"))) {
+            if (shouldActOnStep("comment", false)) {
                 activeStage = STAGE_CONFIRM_CANCELLING;
-                sendStepReplyAsync("amount", PROBE_AMOUNT, false);
+                sendStepReplyAsync("comment", PROBE_COMMENT_BANK, false, false, false);
             }
             return;
         }
@@ -533,7 +671,13 @@ public class UssdAccessibilityService extends AccessibilityService {
         return true;
     }
 
-    private void sendStepReplyAsync(final String stepSig, final String replyText, final boolean isPinStep) {
+    private void sendStepReplyAsync(
+        final String stepSig,
+        final String replyText,
+        final boolean isPinStep,
+        final boolean isBeneficiaryStep,
+        final boolean isBankNextStep
+    ) {
         if (replyText == null || replyText.trim().isEmpty()) return;
         final long startMs = System.currentTimeMillis();
         final String cleanReply = replyText.trim();
@@ -573,12 +717,15 @@ public class UssdAccessibilityService extends AccessibilityService {
                     String currentLower = currentText.toLowerCase(Locale.US);
 
                     // Safety check: if confirmation screen already arrived, extract & cancel immediately
-                    if (currentLower.contains("are you sure to transfer")) {
+                    if (isConfirmTransferText(currentLower)) {
                         replyPending = false;
                         processUssdRoot(freshRoot);
                         return;
                     }
-                    if (isImmediateErrorMessage(currentLower)) {
+                    boolean allowFirstBenefRetry = lookupMode == MODE_OTHER_BANK
+                        && currentLower.contains("enter beneficiary account")
+                        && beneficiaryAttempts == 0;
+                    if (isImmediateErrorMessage(currentLower) && !allowFirstBenefRetry) {
                         replyPending = false;
                         processUssdRoot(freshRoot);
                         return;
@@ -604,6 +751,12 @@ public class UssdAccessibilityService extends AccessibilityService {
                     if (clicked) {
                         if (isPinStep) {
                             pinAttempts++;
+                        }
+                        if (isBeneficiaryStep) {
+                            beneficiaryAttempts++;
+                        }
+                        if (isBankNextStep) {
+                            bankPageAttempts++;
                         }
                         lastActionSig = stepSig;
                         lastActionAtMs = doneMs;
@@ -818,10 +971,28 @@ public class UssdAccessibilityService extends AccessibilityService {
             || lower.contains("running...");
     }
 
+    private static boolean isConfirmTransferText(String lower) {
+        return lower.contains("are you sure to transfer")
+            || lower.contains("are you sure you want to transfer");
+    }
+
+    private static boolean isBankNumberListedOnPage(String fullText, int bankNumber) {
+        if (fullText == null || bankNumber < 1) return false;
+        try {
+            Pattern p = Pattern.compile("(?m)^\\s*" + bankNumber + "\\s*\\.");
+            return p.matcher(fullText).find();
+        } catch (Throwable ignored) {
+            return fullText.contains("\n" + bankNumber + ".") || fullText.startsWith(bankNumber + ".");
+        }
+    }
+
     private static boolean looksLikeEbirrText(String lower) {
         return lower.contains("ebirr")
             || lower.contains("kaafi")
-            || lower.contains("are you sure to transfer")
+            || isConfirmTransferText(lower)
+            || lower.contains("please choose bank account")
+            || lower.contains("please enter beneficiary account")
+            || lower.contains("please comment")
             || lower.contains("please enter mobile")
             || lower.contains("please enter amount")
             || lower.contains("please enter your pin")

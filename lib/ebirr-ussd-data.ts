@@ -414,6 +414,82 @@ export function executeEbirrP2pTransfer(
   };
 }
 
+export function formatEbirrOtherBankConfirmMsg(
+  amountRaw: string,
+  receiverName: string,
+  account: string
+): string {
+  const amtClean = amountRaw.replace(/,/g, '').trim();
+  const acctClean = account.replace(/[\s-]/g, '').trim();
+  const nameText = receiverName.trim() || acctClean;
+  return `Are you sure you want to transfer ETB${amtClean} to ${nameText}(${acctClean}) ?\n1 Yes\n2 No`;
+}
+
+export function executeEbirrOtherBankTransfer(
+  bankName: string,
+  account: string,
+  amountNumber: number,
+  receiverName: string,
+  comment = ''
+): { ok: true; message: string; transferId: string; newBalance: number } | { ok: false; message: string } {
+  const snap = readEbirrRuntimeSnapshot();
+  if (!Number.isFinite(amountNumber) || amountNumber < 5) {
+    return { ok: false, message: 'Minimum transfer amount is ETB5' };
+  }
+  if (amountNumber > snap.balanceNumber) {
+    return { ok: false, message: 'Your account balance is not sufficient' };
+  }
+
+  const nextBal = Math.max(0, Math.round((snap.balanceNumber - amountNumber) * 1000) / 1000);
+  const nextBalStr = Number.isInteger(nextBal) ? String(nextBal) : String(nextBal);
+  const transferId = generateEbirrTransferId();
+  const now = new Date();
+  const dateText = formatEbirrReceiptDate(now, 'bank');
+  const acctClean = account.replace(/[\s-]/g, '').trim();
+  const safeName = receiverName.trim() || acctClean;
+  const senderIntl = normalizeEbirrInternationalPhone(snap.phoneNumber);
+
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      window.localStorage.setItem(
+        EBIRR_USER_PROFILE_KEY,
+        JSON.stringify({
+          ...parsed,
+          balance: nextBalStr,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const receipt: StoredEbirrReceipt = {
+    kind: 'bank',
+    amountText: formatEbirrAmountText(String(amountNumber), snap.currency),
+    amountNumber,
+    currency: snap.currency,
+    senderName: snap.name,
+    senderNumber: senderIntl || snap.phoneNumber,
+    receiverName: safeName,
+    receiverLabel: 'Receiver Account No :',
+    receiverValue: acctClean,
+    dateText,
+    transferId,
+    description: comment.trim() || bankName.trim() || 'Other Bank Transfer',
+    createdAtMs: now.getTime(),
+  };
+  saveEbirrReceiptRecord(receipt);
+
+  return {
+    ok: true,
+    transferId,
+    newBalance: nextBal,
+    message: `[-EBIRR-KAAFI-] Tran ID:${transferId}, You have sent ETB${amountNumber} to ${safeName} at ${dateText}`,
+  };
+}
+
 export function readEbirrReceiptHistory(): StoredEbirrReceipt[] {
   if (typeof window === 'undefined') return [];
   try {

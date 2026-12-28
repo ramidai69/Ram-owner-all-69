@@ -383,59 +383,77 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void captureTransferSnapshotAndStartLookup(final String mobile, final String pin) {
-        if (webView != null) {
-            final int w = webView.getWidth();
-            final int h = webView.getHeight();
-            final int[] loc = new int[2];
-            webView.getLocationOnScreen(loc);
-            int statusColor = Color.parseColor("#FF3FA151");
-            int navColor = Color.BLACK;
-            if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
-                int rawStatus = getWindow().getStatusBarColor();
-                int rawNav = getWindow().getNavigationBarColor();
-                statusColor = Color.alpha(rawStatus) < 255 ? Color.parseColor("#FF3FA151") : (rawStatus | 0xFF000000);
-                navColor = Color.alpha(rawNav) < 255 ? Color.BLACK : (rawNav | 0xFF000000);
-            }
-            final int finalStatusColor = statusColor;
-            final int finalNavColor = navColor;
+    private void captureTransferSnapshot() {
+        if (webView == null) return;
+        final int w = webView.getWidth();
+        final int h = webView.getHeight();
+        final int[] loc = new int[2];
+        webView.getLocationOnScreen(loc);
+        int statusColor = Color.parseColor("#FF3FA151");
+        int navColor = Color.BLACK;
+        if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
+            int rawStatus = getWindow().getStatusBarColor();
+            int rawNav = getWindow().getNavigationBarColor();
+            statusColor = Color.alpha(rawStatus) < 255 ? Color.parseColor("#FF3FA151") : (rawStatus | 0xFF000000);
+            navColor = Color.alpha(rawNav) < 255 ? Color.BLACK : (rawNav | 0xFF000000);
+        }
+        final int finalStatusColor = statusColor;
+        final int finalNavColor = navColor;
 
-            if (w > 0 && h > 0) {
+        if (w > 0 && h > 0) {
+            try {
+                Bitmap syncBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(syncBmp);
+                canvas.drawColor(Color.WHITE);
+                webView.draw(canvas);
+                UssdAccessibilityService.setTransferSnapshot(
+                    syncBmp, loc[0], loc[1], w, h, finalStatusColor, finalNavColor
+                );
+            } catch (Throwable ignored) {}
+
+            if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
                 try {
-                    Bitmap syncBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                    Canvas canvas = new Canvas(syncBmp);
-                    canvas.drawColor(Color.WHITE);
-                    webView.draw(canvas);
-                    UssdAccessibilityService.setTransferSnapshot(
-                        syncBmp, loc[0], loc[1], w, h, finalStatusColor, finalNavColor
+                    final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+                    PixelCopy.request(
+                        getWindow(),
+                        rect,
+                        gpuBmp,
+                        copyResult -> {
+                            if (copyResult == PixelCopy.SUCCESS && isExpectingUssdResponse) {
+                                UssdAccessibilityService.setTransferSnapshot(
+                                    gpuBmp, loc[0], loc[1], w, h, finalStatusColor, finalNavColor
+                                );
+                            }
+                        },
+                        mainHandler
                     );
                 } catch (Throwable ignored) {}
-
-                if (Build.VERSION.SDK_INT >= 26 && getWindow() != null) {
-                    try {
-                        final Bitmap gpuBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                        Rect rect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
-                        PixelCopy.request(
-                            getWindow(),
-                            rect,
-                            gpuBmp,
-                            copyResult -> {
-                                if (copyResult == PixelCopy.SUCCESS && isExpectingUssdResponse) {
-                                    UssdAccessibilityService.setTransferSnapshot(
-                                        gpuBmp, loc[0], loc[1], w, h, finalStatusColor, finalNavColor
-                                    );
-                                }
-                            },
-                            mainHandler
-                        );
-                    } catch (Throwable ignored) {}
-                }
             }
         }
+    }
 
+    private void captureTransferSnapshotAndStartLookup(final String mobile, final String pin) {
+        captureTransferSnapshot();
         UssdAccessibilityService svc = UssdAccessibilityService.instance;
         if (svc != null) {
             svc.startEbirrReceiverLookup(mobile, pin);
+        } else {
+            isExpectingUssdResponse = false;
+            UssdAccessibilityService.clearTransferSnapshot();
+            dispatchUssdResult("__EBIRR_USSD_ERROR__:Enable Ebirr Accessibility service in Settings");
+        }
+    }
+
+    private void captureTransferSnapshotAndStartOtherBankLookup(
+        final int bankNumber,
+        final String beneficiaryAccount,
+        final String pin
+    ) {
+        captureTransferSnapshot();
+        UssdAccessibilityService svc = UssdAccessibilityService.instance;
+        if (svc != null) {
+            svc.startEbirrOtherBankLookup(bankNumber, beneficiaryAccount, pin);
         } else {
             isExpectingUssdResponse = false;
             UssdAccessibilityService.clearTransferSnapshot();
@@ -485,6 +503,13 @@ public class MainActivity extends Activity {
             isExpectingUssdResponse = true;
             ussdRequestTimestamp = System.currentTimeMillis();
             runOnUiThread(() -> captureTransferSnapshotAndStartLookup(mobile, pin));
+        }
+
+        @JavascriptInterface
+        public void startEbirrOtherBankLookup(final int bankNumber, final String beneficiaryAccount, final String pin) {
+            isExpectingUssdResponse = true;
+            ussdRequestTimestamp = System.currentTimeMillis();
+            runOnUiThread(() -> captureTransferSnapshotAndStartOtherBankLookup(bankNumber, beneficiaryAccount, pin));
         }
 
         @JavascriptInterface

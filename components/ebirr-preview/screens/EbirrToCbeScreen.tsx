@@ -18,6 +18,11 @@ import {
 } from '../components/PngSlice';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
+import {
+  isEbirrOtherBankNativeSupported,
+  requestEbirrVerifyOtherBank,
+} from '../../ebirr/ebirr-bridge';
+import { getUssdPin } from '../utils/pinStorage';
 
 const CBE_PNG = '/ebirr-assets/aistudio/image_ab394a7d.png';
 const NATURAL_W = 720;
@@ -174,7 +179,7 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
 
   const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
 
-  const triggerToast = (message: string) => {
+  const triggerToast = (message: string, durationMs = 2000) => {
     setToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -182,7 +187,7 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2000);
+    }, durationMs);
   };
 
   const handleVerify = () => {
@@ -198,7 +203,47 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
     setIsSending(true);
     if (sendTimerRef.current !== null) {
       window.clearTimeout(sendTimerRef.current);
+      sendTimerRef.current = null;
     }
+
+    if (isEbirrOtherBankNativeSupported()) {
+      const pin = getUssdPin();
+      // Let Ebirr's authentic blue orbiting dots loader paint before native snapshot capture
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          // CBE is bank #4 in *602# -> 8 -> 4
+          void requestEbirrVerifyOtherBank(4, query, pin, 55000).then((res) => {
+            setIsSending(false);
+            if (res.ok && res.receiverName) {
+              setBeneficiaryName(res.receiverName);
+              return;
+            }
+            if (res.reason === 'ussd_not_configured' || res.reason === 'not_native') {
+              const matched = findReceiverByAccount(query);
+              if (matched) {
+                setBeneficiaryName(matched.name);
+              } else {
+                setBeneficiaryName('');
+                triggerToast(t.receiverNotFound);
+              }
+              return;
+            }
+            if (res.reason === 'cancelled') {
+              triggerToast('Cancelled');
+              return;
+            }
+            setBeneficiaryName('');
+            if (res.reason && res.reason !== 'timeout' && res.reason !== 'error') {
+              triggerToast(res.reason, 4000);
+            } else {
+              setStatusModal({ variant: 'error', message: t.serverErrorMsg });
+            }
+          });
+        });
+      });
+      return;
+    }
+
     sendTimerRef.current = window.setTimeout(() => {
       setIsSending(false);
       sendTimerRef.current = null;

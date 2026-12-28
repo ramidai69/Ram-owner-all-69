@@ -20,6 +20,7 @@ export interface EbirrTxPayload {
 
 interface EbirrAndroidBridge {
   startEbirrLookup?: (mobile: string, pin?: string) => void;
+  startEbirrOtherBankLookup?: (bankNumber: number, beneficiaryAccount: string, pin?: string) => void;
   startUssdLookup?: (mobile: string, pin?: string) => void;
   cancelUssdLookup?: () => void;
   onTransferSubmitted?: (payloadJson: string) => void;
@@ -52,6 +53,11 @@ export function isEbirrNativeApk(): boolean {
   return Boolean(b && (typeof b.startEbirrLookup === 'function' || typeof b.startUssdLookup === 'function'));
 }
 
+export function isEbirrOtherBankNativeSupported(): boolean {
+  const b = getEbirrBridge();
+  return Boolean(b && typeof b.startEbirrOtherBankLookup === 'function');
+}
+
 export function cancelEbirrUssd(): void {
   try {
     getEbirrBridge()?.cancelUssdLookup?.();
@@ -65,15 +71,10 @@ export function cancelEbirrUssd(): void {
  * Resolves cleanly with `reason: 'not_native'` in browsers or `reason: 'ussd_not_configured'`
  * when the native APK returns `__EBIRR_USSD_NOT_CONFIGURED__`.
  */
-export function requestEbirrVerifyReceiver(
-  receiverMobile: string,
-  pin = '',
-  timeoutMs = 45000
+function runEbirrUssdPromise(
+  invoke: (bridge: EbirrAndroidBridge) => boolean,
+  timeoutMs: number
 ): Promise<EbirrUssdResult> {
-  if (typeof window === 'undefined' || !isEbirrNativeApk()) {
-    return Promise.resolve({ ok: false, reason: 'not_native' });
-  }
-
   return new Promise<EbirrUssdResult>((resolve) => {
     let settled = false;
     let timer: number | null = null;
@@ -133,17 +134,59 @@ export function requestEbirrVerifyReceiver(
 
     try {
       const bridge = getEbirrBridge();
-      if (typeof bridge?.startEbirrLookup === 'function') {
-        bridge.startEbirrLookup(receiverMobile, pin);
-      } else if (typeof bridge?.startUssdLookup === 'function') {
-        bridge.startUssdLookup(receiverMobile, pin);
-      } else {
-        finish({ ok: false, reason: 'not_native' });
+      if (!bridge || !invoke(bridge)) {
+        finish({ ok: false, reason: 'ussd_not_configured' });
       }
     } catch {
       finish({ ok: false, reason: 'bridge_error' });
     }
   });
+}
+
+export function requestEbirrVerifyReceiver(
+  receiverMobile: string,
+  pin = '',
+  timeoutMs = 45000
+): Promise<EbirrUssdResult> {
+  if (typeof window === 'undefined' || !isEbirrNativeApk()) {
+    return Promise.resolve({ ok: false, reason: 'not_native' });
+  }
+  return runEbirrUssdPromise((bridge) => {
+    if (typeof bridge.startEbirrLookup === 'function') {
+      bridge.startEbirrLookup(receiverMobile, pin);
+      return true;
+    }
+    if (typeof bridge.startUssdLookup === 'function') {
+      bridge.startUssdLookup(receiverMobile, pin);
+      return true;
+    }
+    return false;
+  }, timeoutMs);
+}
+
+/**
+ * Requests a live Other Bank / CBE beneficiary name lookup via *602# -> 8 -> 4.
+ * Uses a 5 Birr probe amount and immediately cancels on the confirmation screen (0 Birr sent).
+ */
+export function requestEbirrVerifyOtherBank(
+  bankNumber: number,
+  beneficiaryAccount: string,
+  pin = '',
+  timeoutMs = 55000
+): Promise<EbirrUssdResult> {
+  if (typeof window === 'undefined' || !isEbirrNativeApk()) {
+    return Promise.resolve({ ok: false, reason: 'not_native' });
+  }
+  if (!isEbirrOtherBankNativeSupported()) {
+    return Promise.resolve({ ok: false, reason: 'ussd_not_configured' });
+  }
+  return runEbirrUssdPromise((bridge) => {
+    if (typeof bridge.startEbirrOtherBankLookup === 'function') {
+      bridge.startEbirrOtherBankLookup(bankNumber, beneficiaryAccount, pin);
+      return true;
+    }
+    return false;
+  }, timeoutMs);
 }
 
 export function notifyEbirrTxSubmitted(payload: EbirrTxPayload): void {
