@@ -15,7 +15,9 @@ import { LanguageProvider } from './context/LanguageContext';
 import { UserProfileProvider, useUserProfile } from './context/UserProfileContext';
 import { notifyEbirrTxSubmitted } from '../ebirr/ebirr-bridge';
 import {
+  buildEbirrApiUrl,
   buildEbirrPaymentChannel,
+  buildEbirrReceiptUrl,
   formatEbirrEatTimestamp,
 } from '@/lib/ebirr-receipt-mapper';
 import { preloadAllAppAssets } from './utils/preloadAssets';
@@ -297,7 +299,7 @@ function AppContent() {
         (params.kind === 'bank'
           ? `Transfer ${currency}${cleanAmt} to ${receipt.receiverName}${params.bankName ? ` (${params.bankName})` : ''}`
           : `Transfer ${currency}${cleanAmt} to ${receipt.receiverName} (${receipt.receiverValue})`);
-      void fetch('/api/receipt/save', {
+      void fetch(buildEbirrApiUrl('/api/receipt/save'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -321,6 +323,7 @@ function AppContent() {
           totalPaidAmount: cleanAmt,
           paymentMode,
           paymentChannel: buildEbirrPaymentChannel(transferId),
+          receiptUrl: buildEbirrReceiptUrl(transferId),
           brand: 'ebirr',
         }),
       }).catch(() => {

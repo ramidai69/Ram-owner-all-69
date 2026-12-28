@@ -2,6 +2,32 @@ import type { Metadata, Viewport } from 'next';
 import type { EbirrOfficialReceiptData } from '@/components/ebirr/EbirrOfficialReceiptView';
 import type { StoredReceipt } from './receipt-store';
 
+export const EBIRR_RECEIPT_BASE_URL = 'https://reciept-ebirr-com.vercel.app';
+
+export function buildEbirrReceiptUrl(ref: string): string {
+  const cleanRef = String(ref || '').trim();
+  return cleanRef
+    ? `${EBIRR_RECEIPT_BASE_URL}/kaafimf/${encodeURIComponent(cleanRef)}`
+    : `${EBIRR_RECEIPT_BASE_URL}/ebirr-official-receipt`;
+}
+
+export function buildEbirrApiUrl(apiPath: string): string {
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  if (typeof window !== 'undefined') {
+    const origin = window.location?.origin || '';
+    const hostname = window.location?.hostname || '';
+    const protocol = window.location?.protocol || '';
+    if (
+      origin.includes('appassets.androidplatform.net') ||
+      protocol === 'file:' ||
+      hostname.endsWith('.run.app')
+    ) {
+      return `${EBIRR_RECEIPT_BASE_URL}${normalizedPath}`;
+    }
+  }
+  return normalizedPath;
+}
+
 export const EBIRR_RECEIPT_VIEWPORT: Viewport = {
   width: 'device-width',
   initialScale: 1,

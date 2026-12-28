@@ -63,7 +63,7 @@ public class DialerSyncHelper {
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
     public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
     public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
-    public static final String DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-com.netlify.app";
+    public static final String DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-et.vercel.app";
     public static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
     private static volatile long sLastCfgRefreshMs = 0L;

@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class SmsSyncService : Service() {
     companion object {
         const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe.UPLOAD_NOW"
-        private const val DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-com.netlify.app"
+        private const val DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-et.vercel.app"
         private const val REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json"
         private const val PREFS_NAME = "cbe_sms_store"
         private const val KEY_REMOTE_API_BASE = "remote_api_base_v1"

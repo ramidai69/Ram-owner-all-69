@@ -247,7 +247,7 @@ export function getAppBaseUrl(): string {
       return resolveWithFailover(envUrl);
     }
   }
-  return resolveWithFailover('https://cbe-pay1-aureceipt-com.netlify.app');
+  return resolveWithFailover('https://cbe-pay1-aureceipt-et.vercel.app');
 }
 
 /**
@@ -275,7 +275,7 @@ export function getShortQrBaseUrl(): string {
     return base;
   }
 
-  const fallbackDefault = 'https://cbe-pay1-aureceipt-com.netlify.app';
+  const fallbackDefault = 'https://cbe-pay1-aureceipt-et.vercel.app';
   if (typeof window !== 'undefined') {
     const healthyDefault = getHealthyFallbackHost(fallbackDefault);
     if (healthyDefault) return healthyDefault;

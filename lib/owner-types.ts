@@ -482,7 +482,7 @@ export function markApiHostHealthy(baseUrl: string): void {
 }
 
 function getPrimaryOwnerApiBaseUrl(): string {
-  const defaultOrigin = 'https://cbe-pay1-aureceipt-com.netlify.app';
+  const defaultOrigin = 'https://cbe-pay1-aureceipt-et.vercel.app';
   const getRemoteOverride = (): string => {
     try {
       const remote = localStorage.getItem('cbebirr_remote_api_base_v1')?.trim() || '';
@@ -517,7 +517,7 @@ function getPrimaryOwnerApiBaseUrl(): string {
 }
 
 export function getOrderedApiBaseUrls(): string[] {
-  const primary = normalizeApiHostUrl(getPrimaryOwnerApiBaseUrl()) || 'https://cbe-pay1-aureceipt-com.netlify.app';
+  const primary = normalizeApiHostUrl(getPrimaryOwnerApiBaseUrl()) || 'https://cbe-pay1-aureceipt-et.vercel.app';
   const extras = getCachedBackupHosts();
   const seen = new Set<string>();
   const all: string[] = [];

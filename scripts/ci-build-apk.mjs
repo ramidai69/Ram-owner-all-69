@@ -287,6 +287,8 @@ const ensureStaticWebExport = () => {
   for (const serverOnly of [
     path.join(webStageDir, 'app', 'api'),
     path.join(webStageDir, 'app', 'r'),
+    path.join(webStageDir, 'app', 'kaafimf'),
+    path.join(webStageDir, 'app', 'ebirr-official-receipt'),
     path.join(webStageDir, 'app', 'download', 'apk'),
     path.join(webStageDir, 'app', 'download', 'cbebirr'),
     path.join(webStageDir, 'app', 'download', 'dashen'),

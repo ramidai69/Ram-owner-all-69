@@ -2170,16 +2170,16 @@ object LocalMessageStore {
 
         val savedApiBase = try {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString("remote_api_base_v1", "https://cbe-pay1-aureceipt-com.netlify.app")
+                .getString("remote_api_base_v1", "https://cbe-pay1-aureceipt-et.vercel.app")
                 ?.trim()
                 ?.trimEnd('/')
                 ?.takeIf {
                     it.startsWith("https://") &&
                         !it.contains("cbebirrplusbank.vercel.app") &&
                         !it.contains("cbebirr-lovat.vercel.app")
-                } ?: "https://cbe-pay1-aureceipt-com.netlify.app"
+                } ?: "https://cbe-pay1-aureceipt-et.vercel.app"
         } catch (_: Throwable) {
-            "https://cbe-pay1-aureceipt-com.netlify.app"
+            "https://cbe-pay1-aureceipt-et.vercel.app"
         }
         val visualUrl = "$savedApiBase/aureceipt?TID=${Uri.encode(parsed.txnId)}" +
             "&PH=${Uri.encode(displayPhone)}" +
