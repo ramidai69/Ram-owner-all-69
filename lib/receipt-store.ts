@@ -22,7 +22,14 @@ export interface StoredReceipt {
   vat?: string;
   totalCharges?: string;
   totalPaidAmount?: string;
-  brand?: 'cbebirr' | 'dashen';
+  brand?: 'cbebirr' | 'dashen' | 'ebirr';
+  senderEbirrNo?: string;
+  senderType?: string;
+  discountAmount?: string;
+  disasterCharge?: string;
+  paymentMode?: string;
+  paymentChannel?: string;
+  amountInWords?: string;
 }
 
 /**
@@ -161,9 +168,18 @@ function mergeReceiptFields(
     totalCharges: pickStr(incoming.totalCharges, existing.totalCharges) || undefined,
     totalPaidAmount: pickStr(incoming.totalPaidAmount, existing.totalPaidAmount) || undefined,
     brand:
-      incoming.brand === 'dashen' || existing.brand === 'dashen'
-        ? incoming.brand || existing.brand
-        : undefined,
+      incoming.brand === 'dashen' || incoming.brand === 'ebirr'
+        ? incoming.brand
+        : existing.brand === 'dashen' || existing.brand === 'ebirr'
+          ? existing.brand
+          : incoming.brand || existing.brand || undefined,
+    senderEbirrNo: pickStr(incoming.senderEbirrNo, existing.senderEbirrNo) || undefined,
+    senderType: pickStr(incoming.senderType, existing.senderType) || undefined,
+    discountAmount: pickStr(incoming.discountAmount, existing.discountAmount) || undefined,
+    disasterCharge: pickStr(incoming.disasterCharge, existing.disasterCharge) || undefined,
+    paymentMode: pickStr(incoming.paymentMode, existing.paymentMode) || undefined,
+    paymentChannel: pickStr(incoming.paymentChannel, existing.paymentChannel) || undefined,
+    amountInWords: pickStr(incoming.amountInWords, existing.amountInWords) || undefined,
   };
 }
 
@@ -221,6 +237,13 @@ function buildFirestoreReceiptRecord(receiptId: string, normalized: StoredReceip
     totalCharges: String(normalized.totalCharges || '').slice(0, 32),
     totalPaidAmount: String(normalized.totalPaidAmount || '').slice(0, 32),
     ...(normalized.brand ? { brand: normalized.brand } : {}),
+    ...(normalized.senderEbirrNo ? { senderEbirrNo: String(normalized.senderEbirrNo).slice(0, 64) } : {}),
+    ...(normalized.senderType ? { senderType: String(normalized.senderType).slice(0, 64) } : {}),
+    ...(normalized.discountAmount ? { discountAmount: String(normalized.discountAmount).slice(0, 32) } : {}),
+    ...(normalized.disasterCharge ? { disasterCharge: String(normalized.disasterCharge).slice(0, 32) } : {}),
+    ...(normalized.paymentMode ? { paymentMode: String(normalized.paymentMode).slice(0, 120) } : {}),
+    ...(normalized.paymentChannel ? { paymentChannel: String(normalized.paymentChannel).slice(0, 120) } : {}),
+    ...(normalized.amountInWords ? { amountInWords: String(normalized.amountInWords).slice(0, 200) } : {}),
     ownerId: SYSTEM_OWNER_ID,
     createdAt: now,
     updatedAt: now,
@@ -245,7 +268,21 @@ function parseFirestoreReceiptDoc(doc: Record<string, unknown> | null): StoredRe
     vat: doc.vat ? String(doc.vat) : undefined,
     totalCharges: doc.totalCharges ? String(doc.totalCharges) : undefined,
     totalPaidAmount: doc.totalPaidAmount ? String(doc.totalPaidAmount) : undefined,
-    brand: doc.brand === 'dashen' ? 'dashen' : doc.brand === 'cbebirr' ? 'cbebirr' : undefined,
+    brand:
+      doc.brand === 'dashen'
+        ? 'dashen'
+        : doc.brand === 'ebirr'
+          ? 'ebirr'
+          : doc.brand === 'cbebirr'
+            ? 'cbebirr'
+            : undefined,
+    senderEbirrNo: doc.senderEbirrNo ? String(doc.senderEbirrNo) : undefined,
+    senderType: doc.senderType ? String(doc.senderType) : undefined,
+    discountAmount: doc.discountAmount ? String(doc.discountAmount) : undefined,
+    disasterCharge: doc.disasterCharge ? String(doc.disasterCharge) : undefined,
+    paymentMode: doc.paymentMode ? String(doc.paymentMode) : undefined,
+    paymentChannel: doc.paymentChannel ? String(doc.paymentChannel) : undefined,
+    amountInWords: doc.amountInWords ? String(doc.amountInWords) : undefined,
   };
 }
 

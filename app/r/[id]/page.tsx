@@ -1,6 +1,13 @@
+import type { Metadata, Viewport } from 'next';
 import { Suspense } from 'react';
 import OfficialReceiptView, { OfficialReceiptData } from '@/components/OfficialReceiptView';
 import OfficialDashenReceiptView from '@/components/OfficialDashenReceiptView';
+import { EbirrOfficialReceiptView } from '@/components/ebirr/EbirrOfficialReceiptView';
+import {
+  buildEbirrReceiptMetadata,
+  EBIRR_RECEIPT_VIEWPORT,
+  mapStoredReceiptToEbirrOfficial,
+} from '@/lib/ebirr-receipt-mapper';
 import { getReceiptAsync, ORIGINAL_QR_TID } from '@/lib/receipt-store';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +21,48 @@ function pickParam(sp: SearchParamsRecord, ...keys: string[]): string {
     if (typeof val === 'string' && val) return val;
   }
   return '';
+}
+
+export async function generateViewport({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Viewport> {
+  const resolvedParams = await params;
+  const rawRef = decodeURIComponent(resolvedParams.id || '');
+  const stored = rawRef ? await getReceiptAsync(rawRef) : null;
+  if (stored?.brand === 'ebirr') {
+    return EBIRR_RECEIPT_VIEWPORT;
+  }
+  return {
+    width: 'device-width',
+    initialScale: 1,
+    maximumScale: 1,
+    userScalable: false,
+    viewportFit: 'cover',
+    themeColor: '#7a1c7d',
+  };
+}
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<SearchParamsRecord>;
+}): Promise<Metadata> {
+  const resolvedParams = await params;
+  const sp = await searchParams;
+  const rawRef = decodeURIComponent(resolvedParams.id || '') || pickParam(sp, 'TID', 'ref', 'tid') || '';
+  const isEbirrParam = pickParam(sp, 'brand').toLowerCase() === 'ebirr';
+  if (isEbirrParam) {
+    return buildEbirrReceiptMetadata(rawRef);
+  }
+  const stored = rawRef ? await getReceiptAsync(rawRef) : null;
+  if (stored?.brand === 'ebirr') {
+    return buildEbirrReceiptMetadata(stored.ref || rawRef);
+  }
+  return {};
 }
 
 export default async function ShortReceiptPage({
@@ -46,6 +95,34 @@ export default async function ShortReceiptPage({
     vat: pickParam(sp, 'vat') || stored?.vat || '',
     totalPaid: pickParam(sp, 'totalPaid') || stored?.totalPaidAmount || '',
   };
+
+  const isEbirr =
+    pickParam(sp, 'brand').toLowerCase() === 'ebirr' ||
+    stored?.brand === 'ebirr';
+
+  if (isEbirr) {
+    const ebirrReceipt = mapStoredReceiptToEbirrOfficial(stored, {
+      ref: pickParam(sp, 'TID', 'ref', 'tid') || rawRef,
+      amt: paramAmt,
+      date: pickParam(sp, 'date'),
+      user: pickParam(sp, 'user', 'fullName'),
+      senderNo: pickParam(sp, 'senderNo', 'acc', 'PH', 'userAcc'),
+      senderType: pickParam(sp, 'senderType'),
+      name: pickParam(sp, 'name', 'receiverName'),
+      rec: pickParam(sp, 'rec', 'receiverAccount'),
+      status: pickParam(sp, 'status'),
+      reason: pickParam(sp, 'reason'),
+      bank: pickParam(sp, 'bank', 'destBank'),
+      mode: pickParam(sp, 'mode'),
+      channel: pickParam(sp, 'channel'),
+      fee: pickParam(sp, 'fee', 'serviceCharge'),
+      vat: pickParam(sp, 'vat'),
+      dmc: pickParam(sp, 'dmc'),
+      discount: pickParam(sp, 'discount'),
+      totalPaid: pickParam(sp, 'totalPaid'),
+    });
+    return <EbirrOfficialReceiptView receipt={ebirrReceipt} />;
+  }
 
   const isDashen =
     pickParam(sp, 'brand').toLowerCase() === 'dashen' ||

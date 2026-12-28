@@ -14,6 +14,10 @@ import { MobileFrame } from './components/MobileFrame';
 import { LanguageProvider } from './context/LanguageContext';
 import { UserProfileProvider, useUserProfile } from './context/UserProfileContext';
 import { notifyEbirrTxSubmitted } from '../ebirr/ebirr-bridge';
+import {
+  buildEbirrPaymentChannel,
+  formatEbirrEatTimestamp,
+} from '@/lib/ebirr-receipt-mapper';
 import { preloadAllAppAssets } from './utils/preloadAssets';
 import {
   formatEbirrAmountText,
@@ -278,6 +282,53 @@ function AppContent() {
       currency,
       createdAtMs: now.getTime(),
     });
+
+    // Persist official browser receipt record to Firestore via existing /api/receipt/save
+    try {
+      const cleanAmt = Number.isFinite(amountNum)
+        ? Number.isInteger(amountNum)
+          ? String(amountNum)
+          : amountNum.toFixed(2).replace(/\.?0+$/, '')
+        : params.amount.trim();
+      const paymentMode =
+        params.kind === 'bank' ? 'ProcessMMTPartnerRemittance' : 'SendMoney';
+      const paymentReason =
+        receipt.description ||
+        (params.kind === 'bank'
+          ? `Transfer ${currency}${cleanAmt} to ${receipt.receiverName}${params.bankName ? ` (${params.bankName})` : ''}`
+          : `Transfer ${currency}${cleanAmt} to ${receipt.receiverName} (${receipt.receiverValue})`);
+      void fetch('/api/receipt/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ref: transferId,
+          orderId: transferId,
+          amt: cleanAmt,
+          date: formatEbirrEatTimestamp(now),
+          rec: receipt.receiverValue,
+          name: receipt.receiverName,
+          user: receipt.senderName || 'Ebirr User',
+          acc: receipt.senderNumber,
+          senderEbirrNo: receipt.senderNumber,
+          senderType: 'Customer',
+          reason: paymentReason,
+          bank: params.bankName || '',
+          status: 'Completed',
+          discountAmount: '0.0',
+          serviceCharge: '0',
+          disasterCharge: '0',
+          vat: '0',
+          totalPaidAmount: cleanAmt,
+          paymentMode,
+          paymentChannel: buildEbirrPaymentChannel(transferId),
+          brand: 'ebirr',
+        }),
+      }).catch(() => {
+        // Non-blocking sync: local receipt history is already saved
+      });
+    } catch {
+      // Ignore network/offline errors
+    }
 
     if (params.kind === 'bank') {
       notifyEbirrTxSubmitted({

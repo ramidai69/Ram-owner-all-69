@@ -1,0 +1,17 @@
+{
+  "name": "Ebirr Receipt",
+  "short_name": "Ebirr Receipt",
+  "start_url": "/ebirr-official-receipt",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#24a456",
+  "description": "Official Ebirr transaction receipt viewer.",
+  "icons": [
+    {
+      "src": "/ebirr-assets/ebirr-app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
