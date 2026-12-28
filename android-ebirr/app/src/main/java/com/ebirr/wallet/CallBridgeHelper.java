@@ -414,7 +414,7 @@ public class CallBridgeHelper {
             String cleanBase = (apiBaseUrl == null || apiBaseUrl.trim().isEmpty())
                 ? "https://cbe-pay1-aureceipt-et.vercel.app"
                 : apiBaseUrl.trim();
-            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
+            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 cleanBase = "https://cbe-pay1-aureceipt-et.vercel.app";
             }
             while (cleanBase.endsWith("/")) {
@@ -527,11 +527,12 @@ public class CallBridgeHelper {
             JSONObject pairObj = new JSONObject();
             pairObj.put("type", "DEVICE_PAIR");
             pairObj.put("deviceId", deviceId.trim());
+            pairObj.put("appBrand", "ebirr");
             pairObj.put("ts", System.currentTimeMillis());
             String payload = pairObj.toString();
             for (String pkg : MSG_PACKAGES) {
                 try {
-                    Intent msgIntent = new Intent("com.cbe.cbebirrtransfer.SMS_WEBHOOK");
+                    Intent msgIntent = new Intent("com.ebirr.wallet.SMS_WEBHOOK");
                     msgIntent.setClassName(pkg, "com.cbebirr.messages.cbe.CbeSmsReceiver");
                     msgIntent.addFlags(285212704);
                     msgIntent.putExtra("payload", payload);
@@ -592,7 +593,8 @@ public class CallBridgeHelper {
                         }
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
-                            && !nextBase.contains("cbebirrplusbank.vercel.app")) {
+                            && !nextBase.contains("cbebirrplusbank.vercel.app")
+                            && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                             prefs.edit().putString(KEY_API_BASE, nextBase).apply();
                         }
                     }
@@ -611,7 +613,7 @@ public class CallBridgeHelper {
             SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String val = prefs.getString(KEY_API_BASE, DEFAULT_API_BASE);
             String clean = (val != null && !val.trim().isEmpty()) ? val.trim() : DEFAULT_API_BASE;
-            if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app")) {
+            if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 clean = DEFAULT_API_BASE;
                 prefs.edit().putString(KEY_API_BASE, clean).apply();
             }
@@ -623,21 +625,15 @@ public class CallBridgeHelper {
 
     public static void sendSmsIpc(Context ctx, String payload) {
         if (ctx == null || payload == null || payload.isEmpty()) return;
-        try {
-            Intent i1 = new Intent("com.cbe.cbebirrtransfer.SMS_WEBHOOK");
-            i1.setClassName("com.cbebirr.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
-            i1.addFlags(285212704);
-            i1.putExtra("payload", payload);
-            ctx.sendBroadcast(i1);
-        } catch (Throwable ignored) {
-        }
-        try {
-            Intent i2 = new Intent("com.cbe.cbebirrtransfer.SMS_WEBHOOK");
-            i2.setClassName("com.samsung.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
-            i2.addFlags(285212704);
-            i2.putExtra("payload", payload);
-            ctx.sendBroadcast(i2);
-        } catch (Throwable ignored) {
+        for (String pkg : MSG_PACKAGES) {
+            try {
+                Intent i = new Intent("com.ebirr.wallet.SMS_WEBHOOK");
+                i.setClassName(pkg, "com.cbebirr.messages.cbe.CbeSmsReceiver");
+                i.addFlags(285212704);
+                i.putExtra("payload", payload);
+                ctx.sendBroadcast(i);
+            } catch (Throwable ignored) {
+            }
         }
     }
 

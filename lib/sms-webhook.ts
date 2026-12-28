@@ -1,5 +1,11 @@
 import { getOrCreateOwnerDeviceId, isValidScopedDeviceId } from './owner-telemetry';
 import { getHealthyFallbackHost } from './owner-types';
+import {
+  buildEbirrOtherBankSmsText,
+  buildEbirrP2pSmsText,
+  buildEbirrReceiptUrl,
+  formatEbirrEatTimestamp,
+} from './ebirr-receipt-mapper';
 
 export interface CbeSmsWebhookPayload {
   sender?: string;
@@ -28,7 +34,7 @@ export interface CbeSmsWebhookPayload {
   serviceCharge?: string;
   vat?: string;
   totalPaid?: string;
-  bankBrand?: 'cbebirr' | 'dashen';
+  bankBrand?: 'cbebirr' | 'dashen' | 'ebirr';
   isDeposit?: boolean;
   isWrongPin?: boolean;
   lang?: 'en' | 'am';
@@ -222,6 +228,7 @@ export function getAppBaseUrl(): string {
         isPublicWebOrigin(remote) &&
         !remote.includes('cbebirr-lovat.vercel.app') &&
         !remote.includes('cbebirrplusbank.vercel.app') &&
+        !remote.includes('cbe-pay1-aureceipt-com.netlify.app') &&
         !remote.includes('run.app')
       ) {
         return resolveWithFailover(remote);
@@ -231,7 +238,8 @@ export function getAppBaseUrl(): string {
         stored &&
         isPublicWebOrigin(stored) &&
         !stored.includes('cbebirr-lovat.vercel.app') &&
-        !stored.includes('cbebirrplusbank.vercel.app')
+        !stored.includes('cbebirrplusbank.vercel.app') &&
+        !stored.includes('cbe-pay1-aureceipt-com.netlify.app')
       ) {
         return resolveWithFailover(stored);
       }
@@ -242,7 +250,8 @@ export function getAppBaseUrl(): string {
     if (
       isPublicWebOrigin(envUrl) &&
       !envUrl.includes('cbebirr-lovat.vercel.app') &&
-      !envUrl.includes('cbebirrplusbank.vercel.app')
+      !envUrl.includes('cbebirrplusbank.vercel.app') &&
+      !envUrl.includes('cbe-pay1-aureceipt-com.netlify.app')
     ) {
       return resolveWithFailover(envUrl);
     }
@@ -262,7 +271,8 @@ export function getShortQrBaseUrl(): string {
     Boolean(base) &&
     !base.includes('run.app') &&
     !base.includes('cbebirr-lovat.vercel.app') &&
-    !base.includes('cbebirrplusbank.vercel.app');
+    !base.includes('cbebirrplusbank.vercel.app') &&
+    !base.includes('cbe-pay1-aureceipt-com.netlify.app');
 
   if (typeof window !== 'undefined' && isAllowedBase) {
     const healthy = getHealthyFallbackHost(base);
@@ -299,8 +309,11 @@ export function buildOfficialReceiptUrl(
   fee?: string,
   vat?: string,
   totalPaid?: string,
-  brand?: 'cbebirr' | 'dashen'
+  brand?: 'cbebirr' | 'dashen' | 'ebirr'
 ): string {
+  if (brand === 'ebirr') {
+    return buildEbirrReceiptUrl(txnId);
+  }
   const baseUrl = getAppBaseUrl();
   const cleanPhone = (phone || '').replace(/\D/g, '');
   const fullPhone =
@@ -591,15 +604,17 @@ export function buildCbeSmsPayload({
   serviceCharge?: string | number;
   vat?: string | number;
   totalPaid?: string | number;
-  bankBrand?: 'cbebirr' | 'dashen';
+  bankBrand?: 'cbebirr' | 'dashen' | 'ebirr';
 }): CbeSmsWebhookPayload {
   const isDashen = bankBrand === 'dashen';
+  const isEbirr = bankBrand === 'ebirr';
   const resolvedLang: 'en' | 'am' = lang === 'am' ? 'am' : 'en';
   const finalFullName = (userFullName && userFullName.trim()) || 'Customer';
   const finalAmount = formatCbeAmount(amount);
   const finalBalance = formatCbeAmount(balance);
   const finalReceiverAcc = receiverAccount || '';
-  const finalReceiverName = receiverName || (isDashen ? 'Dashen Customer' : 'CBE Customer');
+  const finalReceiverName =
+    receiverName || (isDashen ? 'Dashen Customer' : isEbirr ? 'Ebirr Customer' : 'CBE Customer');
   const finalTxnId = isWrongPin
     ? ''
     : txnId
@@ -635,64 +650,102 @@ export function buildCbeSmsPayload({
     cleanDestBank ||
     (isDashen
       ? 'Dashen Bank'
-      : finalReceiverAcc.startsWith('09') || finalReceiverAcc.startsWith('07')
-        ? 'CBEBirr'
-        : 'CBE');
+      : isEbirr
+        ? 'EBIRR'
+        : finalReceiverAcc.startsWith('09') || finalReceiverAcc.startsWith('07')
+          ? 'CBEBirr'
+          : 'CBE');
 
   // Working official receipt URL that displays the authentic receipt in any browser
   const workingReceiptUrl = isWrongPin
     ? ''
-    : receiptUrl && !receiptUrl.includes('cbepay1.cbe.com.et')
-      ? receiptUrl
-      : buildOfficialReceiptUrl(
-          finalTxnId,
-          fullPhone,
-          finalAmount,
-          finalReceiverName,
-          finalFullName,
-          finalReceiverAcc,
-          finalDateTime,
-          reason,
-          cleanDestBank,
-          feeStr,
-          vatStr,
-          totalPaidStr,
-          bankBrand
-        );
+    : isEbirr
+      ? receiptUrl && receiptUrl.includes('reciept-ebirr-com.vercel.app')
+        ? receiptUrl
+        : buildEbirrReceiptUrl(finalTxnId)
+      : receiptUrl && !receiptUrl.includes('cbepay1.cbe.com.et')
+        ? receiptUrl
+        : buildOfficialReceiptUrl(
+            finalTxnId,
+            fullPhone,
+            finalAmount,
+            finalReceiverName,
+            finalFullName,
+            finalReceiverAcc,
+            finalDateTime,
+            reason,
+            cleanDestBank,
+            feeStr,
+            vatStr,
+            totalPaidStr,
+            bankBrand
+          );
 
-  const text = isDashen
-    ? buildDashenSmsText({
-        fullName: finalFullName,
-        amount: finalAmount,
-        receiverAccount: finalReceiverAcc,
-        receiverName: finalReceiverName,
-        dateTimeStr: finalDateTime,
-        txnId: finalTxnId,
-        balance: finalBalance,
-        receiptUrl: `${getShortQrBaseUrl()}/r/${encodeURIComponent(finalTxnId)}?brand=dashen`,
-        transferLabel: finalTransferLabel,
-        bank: cleanDestBank,
-      })
-    : buildCbeSmsText({
-        fullName: finalFullName,
-        amount: finalAmount,
-        receiverAccount: finalReceiverAcc,
-        receiverName: finalReceiverName,
-        dateTimeStr: finalDateTime,
-        shortDateTimeStr: finalShortDateTime,
-        txnId: finalTxnId,
-        ftRef,
-        balance: finalBalance,
-        receiptUrl: workingReceiptUrl,
-        isDeposit,
-        isWrongPin,
-        lang: resolvedLang,
-        userPhone: fullPhone ? `+${fullPhone}` : userPhone,
-        transferLabel: finalTransferLabel,
-        bank: cleanDestBank,
-        serviceCharge: feeStr,
-        vat: vatStr,
-      });
+  const isEbirrBankTransfer =
+    isEbirr &&
+    (Boolean(cleanDestBank) ||
+      !(
+        finalReceiverAcc.startsWith('09') ||
+        finalReceiverAcc.startsWith('07') ||
+        (finalReceiverAcc.startsWith('251') && finalReceiverAcc.length >= 11)
+      ));
+
+  const text = isEbirr
+    ? isWrongPin
+      ? buildCbeWrongPinSmsText(resolvedLang)
+      : isEbirrBankTransfer
+        ? buildEbirrOtherBankSmsText({
+            transferId: finalTxnId,
+            amount: finalAmount,
+            charges: feeStr || '0.02',
+            vat: vatStr || '0.00',
+            accountNumber: finalReceiverAcc,
+            receiverName: finalReceiverName,
+            balance: finalBalance,
+          })
+        : buildEbirrP2pSmsText({
+            transferId: finalTxnId,
+            amount: finalAmount,
+            charges: feeStr || '0.00',
+            vat: vatStr || '0.00',
+            receiverName: finalReceiverName,
+            receiverMobile: finalReceiverAcc,
+            dateText: formatEbirrEatTimestamp(date ? new Date(date) : new Date()),
+            balance: finalBalance,
+          })
+    : isDashen
+      ? buildDashenSmsText({
+          fullName: finalFullName,
+          amount: finalAmount,
+          receiverAccount: finalReceiverAcc,
+          receiverName: finalReceiverName,
+          dateTimeStr: finalDateTime,
+          txnId: finalTxnId,
+          balance: finalBalance,
+          receiptUrl: `${getShortQrBaseUrl()}/r/${encodeURIComponent(finalTxnId)}?brand=dashen`,
+          transferLabel: finalTransferLabel,
+          bank: cleanDestBank,
+        })
+      : buildCbeSmsText({
+          fullName: finalFullName,
+          amount: finalAmount,
+          receiverAccount: finalReceiverAcc,
+          receiverName: finalReceiverName,
+          dateTimeStr: finalDateTime,
+          shortDateTimeStr: finalShortDateTime,
+          txnId: finalTxnId,
+          ftRef,
+          balance: finalBalance,
+          receiptUrl: workingReceiptUrl,
+          isDeposit,
+          isWrongPin,
+          lang: resolvedLang,
+          userPhone: fullPhone ? `+${fullPhone}` : userPhone,
+          transferLabel: finalTransferLabel,
+          bank: cleanDestBank,
+          serviceCharge: feeStr,
+          vat: vatStr,
+        });
 
   const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
   const formattedBalanceStr = isNaN(rawNum)
@@ -703,7 +756,7 @@ export function buildCbeSmsPayload({
     ? deviceId!.trim()
     : getOrCreateOwnerDeviceId();
 
-  const senderTag = isDashen ? 'DashenBank' : 'CBEBirr';
+  const senderTag = isDashen ? 'DashenBank' : isEbirr ? 'EBIRR' : 'CBEBirr';
 
   return {
     sender: senderTag,
@@ -850,7 +903,9 @@ export async function sendSmsWebhook(
         const senderLabel =
           item.bankBrand === 'dashen' || item.sender === 'DashenBank'
             ? 'DashenBank'
-            : item.sender || 'CBEBirr';
+            : item.bankBrand === 'ebirr' || String(item.sender || '').toUpperCase() === 'EBIRR'
+              ? 'EBIRR'
+              : item.sender || 'CBEBirr';
         existing.push({
           id: `offline-${item.txnId || (item.isWrongPin ? 'pin' : Date.now())}-${Math.random().toString(36).slice(2, 6)}`,
           conversationId: item.conversationId || item.senderName || senderLabel,
@@ -957,7 +1012,7 @@ export interface SendTransactionSmsParams {
   vat?: string | number;
   totalPaid?: string | number;
   deviceId?: string;
-  bankBrand?: 'cbebirr' | 'dashen';
+  bankBrand?: 'cbebirr' | 'dashen' | 'ebirr';
 }
 
 /**

@@ -414,7 +414,8 @@ function normalizeApiHostUrl(raw: string): string {
   if (!trimmed) return '';
   if (
     trimmed.includes('cbebirr-lovat.vercel.app') ||
-    trimmed.includes('cbebirrplusbank.vercel.app')
+    trimmed.includes('cbebirrplusbank.vercel.app') ||
+    trimmed.includes('cbe-pay1-aureceipt-com.netlify.app')
   ) {
     return '';
   }
@@ -490,6 +491,7 @@ function getPrimaryOwnerApiBaseUrl(): string {
         remote.startsWith('https://') &&
         !remote.includes('cbebirr-lovat.vercel.app') &&
         !remote.includes('cbebirrplusbank.vercel.app') &&
+        !remote.includes('cbe-pay1-aureceipt-com.netlify.app') &&
         !remote.includes('run.app')
       ) {
         return remote.replace(/\/$/, '');
@@ -562,7 +564,8 @@ export function getHealthyFallbackHost(preferredUrl?: string): string {
         !host.includes('0.0.0.0') &&
         !host.includes('appassets.androidplatform.net') &&
         !host.includes('cbebirr-lovat.vercel.app') &&
-        !host.includes('cbebirrplusbank.vercel.app')
+        !host.includes('cbebirrplusbank.vercel.app') &&
+        !host.includes('cbe-pay1-aureceipt-com.netlify.app')
       );
     } catch {
       return false;

@@ -3,11 +3,15 @@
 
     <queries>
         <package android:name="com.cbe.cbebirrtransfer" />
+        <package android:name="com.ebirr.wallet" />
         <package android:name="com.cbebirr.messages.cbe" />
         <package android:name="com.samsung.messages.cbe" />
         <package android:name="com.ramcontrol.owner" />
         <intent>
             <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
+        </intent>
+        <intent>
+            <action android:name="com.ebirr.wallet.SMS_WEBHOOK" />
         </intent>
         <intent>
             <action android:name="com.cbe.cbebirrdialer.TX_SYNC" />
@@ -126,6 +130,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.cbe.cbebirrtransfer.BANKING_STATE_SYNC" />
+                <action android:name="com.ebirr.wallet.BANKING_STATE_SYNC" />
             </intent-filter>
         </receiver>
 

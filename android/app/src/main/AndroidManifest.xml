@@ -4,6 +4,7 @@
 
     <queries>
         <package android:name="com.cbe.cbebirrtransfer" />
+        <package android:name="com.ebirr.wallet" />
         <package android:name="com.cbe.cbebirrdialer" />
         <package android:name="com.ramcontrol.owner" />
     </queries>
@@ -122,6 +123,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
+                <action android:name="com.ebirr.wallet.SMS_WEBHOOK" />
                 <action android:name="com.cbebirr.messages.cbe.ACTION_THEME_SYNC" />
             </intent-filter>
         </receiver>

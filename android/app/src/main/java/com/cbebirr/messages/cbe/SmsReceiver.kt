@@ -108,9 +108,11 @@ class SmsReceiver : BroadcastReceiver() {
             }
 
             val isBank = sender.contains("cbe", ignoreCase = true) ||
+                sender.contains("ebirr", ignoreCase = true) ||
                 fullBody.contains("cbebirr", ignoreCase = true) ||
                 fullBody.contains("cbe birr", ignoreCase = true) ||
-                fullBody.contains("cbepay", ignoreCase = true)
+                fullBody.contains("cbepay", ignoreCase = true) ||
+                fullBody.contains("ebirr", ignoreCase = true)
 
             // 1) Always persist in local store first
             val isNew = LocalMessageStore.saveIncomingMessage(

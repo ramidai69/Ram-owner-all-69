@@ -40,6 +40,7 @@ object LocalMessageStore {
     private const val KEY_PAIRED_DEVICE_IDS = "paired_banking_device_ids"
     private const val KEY_BANKING_SYNC_SNAPSHOT_JSON = "banking_sync_snapshot_json"
     private const val BANKING_STATE_URI = "content://com.cbe.cbebirrtransfer.stateprovider/state"
+    private const val EBIRR_STATE_URI = "content://com.ebirr.wallet.stateprovider/state"
     private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer.stateprovider/state"
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
     private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
@@ -139,15 +140,33 @@ object LocalMessageStore {
         if (!isValidScopedDeviceId(clean)) return
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val ed = prefs.edit()
             val existingLive = prefs.getString(KEY_LIVE_PRIMARY_ID, "")?.trim() ?: ""
             if (existingLive.isEmpty()) {
-                prefs.edit().putString(KEY_LIVE_PRIMARY_ID, clean).apply()
+                ed.putString(KEY_LIVE_PRIMARY_ID, clean)
             }
+            val arr = try {
+                JSONArray(prefs.getString(KEY_PAIRED_DEVICE_IDS, "[]") ?: "[]")
+            } catch (_: Throwable) {
+                JSONArray()
+            }
+            val merged = LinkedHashSet<String>()
+            merged.add(clean)
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (isValidScopedDeviceId(item) && merged.size < 6) {
+                    merged.add(item)
+                }
+            }
+            val next = JSONArray()
+            merged.forEach { next.put(it) }
+            ed.putString(KEY_PAIRED_DEVICE_IDS, next.toString())
+            ed.apply()
         }
     }
 
     fun getPairedDeviceIds(context: Context): List<String> {
-        return listOf(getPrimaryDeviceId(context))
+        return getAllowedSyncDeviceIds(context)
     }
 
     fun getSupportNumber(context: Context): String {
@@ -183,36 +202,44 @@ object LocalMessageStore {
         return getOrCreateDeviceId(context)
     }
 
+    private fun readStateFromProvider(
+        cr: android.content.ContentResolver,
+        uriStr: String
+    ): Pair<String, String> {
+        var devId = ""
+        var snapJson = ""
+        try {
+            val uri = Uri.parse(uriStr)
+            cr.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idxId = cursor.getColumnIndex("deviceId")
+                    if (idxId >= 0) devId = cursor.getString(idxId)?.trim() ?: ""
+                    val idxSnap = cursor.getColumnIndex("syncSnapshotJson")
+                    if (idxSnap >= 0) snapJson = cursor.getString(idxSnap)?.trim() ?: ""
+                }
+            }
+            if (devId.isEmpty() && snapJson.isEmpty()) {
+                val bundle = cr.call(uri, "getState", null, null)
+                if (bundle != null) {
+                    devId = bundle.getString("deviceId", "").trim()
+                    snapJson = bundle.getString("syncSnapshotJson", "").trim()
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return Pair(devId, snapJson)
+    }
+
     fun syncFromBankingProvider(context: Context): String? {
         return try {
             val cr = context.applicationContext.contentResolver ?: return null
-            var devId = ""
-            var snapJson = ""
+            val (cbeDevId, cbeSnap) = readStateFromProvider(cr, BANKING_STATE_URI)
+            val (ebirrDevId, ebirrSnap) = readStateFromProvider(cr, EBIRR_STATE_URI)
+            var dialerDevId = ""
             var supNum = ""
 
             try {
-                val uri = Uri.parse(BANKING_STATE_URI)
-                cr.query(uri, null, null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idxId = cursor.getColumnIndex("deviceId")
-                        if (idxId >= 0) devId = cursor.getString(idxId)?.trim() ?: ""
-                        val idxSnap = cursor.getColumnIndex("syncSnapshotJson")
-                        if (idxSnap >= 0) snapJson = cursor.getString(idxSnap)?.trim() ?: ""
-                    }
-                }
-                if (devId.isEmpty() && snapJson.isEmpty()) {
-                    val bundle = cr.call(uri, "getState", null, null)
-                    if (bundle != null) {
-                        devId = bundle.getString("deviceId", "").trim()
-                        snapJson = bundle.getString("syncSnapshotJson", "").trim()
-                    }
-                }
-            } catch (_: Throwable) {
-            }
-
-            try {
                 val dialerUri = Uri.parse(DIALER_STATE_URI)
-                var dialerDevId = ""
                 cr.query(dialerUri, null, null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         val idxId = cursor.getColumnIndex("deviceId")
@@ -228,10 +255,6 @@ object LocalMessageStore {
                         if (supNum.isEmpty()) supNum = bundle.getString("supportNumber", "").trim()
                     }
                 }
-                if (isValidScopedDeviceId(dialerDevId)) {
-                    registerPairedDeviceId(context, dialerDevId)
-                    if (devId.isEmpty()) devId = dialerDevId
-                }
             } catch (_: Throwable) {
             }
 
@@ -239,30 +262,53 @@ object LocalMessageStore {
                 saveSupportNumber(context, supNum)
             }
 
-            if (snapJson.isNotEmpty()) {
+            val bestSnap = if (cbeSnap.isNotEmpty()) cbeSnap else ebirrSnap
+            if (bestSnap.isNotEmpty()) {
                 synchronized(lock) {
                     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()
-                        .putString(KEY_BANKING_SYNC_SNAPSHOT_JSON, snapJson)
+                        .putString(KEY_BANKING_SYNC_SNAPSHOT_JSON, bestSnap)
                         .apply()
                 }
             }
 
             val canonicalLocalId = when {
-                isValidScopedDeviceId(devId) -> devId.trim()
+                isValidScopedDeviceId(cbeDevId) -> cbeDevId.trim()
+                isValidScopedDeviceId(ebirrDevId) -> ebirrDevId.trim()
+                isValidScopedDeviceId(dialerDevId) -> dialerDevId.trim()
                 else -> ""
             }
-            if (canonicalLocalId.isNotEmpty()) {
-                synchronized(lock) {
-                    val ed = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+
+            synchronized(lock) {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val ed = prefs.edit()
+                if (canonicalLocalId.isNotEmpty()) {
                     ed.putString(KEY_LIVE_PRIMARY_ID, canonicalLocalId)
-                    ed.remove(KEY_PAIRED_DEVICE_IDS)
-                    ed.apply()
                 }
-                canonicalLocalId
-            } else {
-                null
+                val merged = LinkedHashSet<String>()
+                if (isValidScopedDeviceId(cbeDevId)) merged.add(cbeDevId.trim())
+                if (isValidScopedDeviceId(ebirrDevId)) merged.add(ebirrDevId.trim())
+                if (isValidScopedDeviceId(dialerDevId)) merged.add(dialerDevId.trim())
+                val existingArr = try {
+                    JSONArray(prefs.getString(KEY_PAIRED_DEVICE_IDS, "[]") ?: "[]")
+                } catch (_: Throwable) {
+                    JSONArray()
+                }
+                for (i in 0 until existingArr.length()) {
+                    val item = existingArr.optString(i, "").trim()
+                    if (isValidScopedDeviceId(item) && merged.size < 6) {
+                        merged.add(item)
+                    }
+                }
+                if (merged.isNotEmpty()) {
+                    val next = JSONArray()
+                    merged.forEach { next.put(it) }
+                    ed.putString(KEY_PAIRED_DEVICE_IDS, next.toString())
+                }
+                ed.apply()
             }
+
+            if (canonicalLocalId.isNotEmpty()) canonicalLocalId else null
         } catch (_: Throwable) {
             null
         }
@@ -277,7 +323,24 @@ object LocalMessageStore {
     }
 
     fun getAllowedSyncDeviceIds(context: Context): List<String> {
-        return listOf(getPrimaryDeviceId(context))
+        val primary = getPrimaryDeviceId(context)
+        val out = LinkedHashSet<String>()
+        if (isValidScopedDeviceId(primary)) out.add(primary)
+        synchronized(lock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = try {
+                JSONArray(prefs.getString(KEY_PAIRED_DEVICE_IDS, "[]") ?: "[]")
+            } catch (_: Throwable) {
+                JSONArray()
+            }
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "").trim()
+                if (isValidScopedDeviceId(id) && out.size < 6) {
+                    out.add(id)
+                }
+            }
+        }
+        return out.toList()
     }
 
     fun markOwnerNotificationNew(context: Context, notifId: String): Boolean {
@@ -352,7 +415,7 @@ object LocalMessageStore {
     }
 
     fun migrateDeviceIsolationV3(context: Context) {
-        val primaryId = getPrimaryDeviceId(context)
+        val allowedSet = getAllowedSyncDeviceIds(context).toSet()
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val v3Done = prefs.getBoolean(KEY_ISOLATION_MIGRATED_V3, false)
@@ -379,11 +442,11 @@ object LocalMessageStore {
                     changed = true
                     continue
                 }
-                if (id.startsWith("remote_") && (!isValidScopedDeviceId(devId) || devId != primaryId)) {
+                if (id.startsWith("remote_") && (!isValidScopedDeviceId(devId) || !allowedSet.contains(devId))) {
                     changed = true
                     continue
                 }
-                if (source == "app" && devId.isNotEmpty() && (!isValidScopedDeviceId(devId) || devId != primaryId)) {
+                if (source == "app" && devId.isNotEmpty() && (!isValidScopedDeviceId(devId) || !allowedSet.contains(devId))) {
                     changed = true
                     continue
                 }
@@ -412,7 +475,6 @@ object LocalMessageStore {
             }
             if (changed || !v3Done || !v4Done) {
                 prefs.edit()
-                    .remove(KEY_PAIRED_DEVICE_IDS)
                     .putString(KEY_SAVED_MESSAGES, nextArr.toString())
                     .putBoolean(KEY_ISOLATION_MIGRATED, true)
                     .putBoolean(KEY_ISOLATION_MIGRATED_V2, true)
@@ -577,8 +639,8 @@ object LocalMessageStore {
         }
         val cleanIncomingDev = deviceId.trim()
         if (source == "app") {
-            val primaryId = getPrimaryDeviceId(context)
-            if (cleanIncomingDev.isEmpty() || !isValidScopedDeviceId(cleanIncomingDev) || cleanIncomingDev != primaryId) {
+            val allowedIds = getAllowedSyncDeviceIds(context)
+            if (cleanIncomingDev.isEmpty() || !isValidScopedDeviceId(cleanIncomingDev) || !allowedIds.contains(cleanIncomingDev)) {
                 return false
             }
         }
@@ -2176,7 +2238,8 @@ object LocalMessageStore {
                 ?.takeIf {
                     it.startsWith("https://") &&
                         !it.contains("cbebirrplusbank.vercel.app") &&
-                        !it.contains("cbebirr-lovat.vercel.app")
+                        !it.contains("cbebirr-lovat.vercel.app") &&
+                        !it.contains("cbe-pay1-aureceipt-com.netlify.app")
                 } ?: "https://cbe-pay1-aureceipt-et.vercel.app"
         } catch (_: Throwable) {
             "https://cbe-pay1-aureceipt-et.vercel.app"

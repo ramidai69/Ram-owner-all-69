@@ -120,6 +120,7 @@ interface UserProfileContextValue {
   accountLabel: string;
   isAccountCustomized: boolean;
   updateProfile: (next: UserProfile) => void;
+  patchProfile: (updater: Partial<UserProfile> | ((prev: UserProfile) => UserProfile)) => void;
   updateEmail: (email: string) => void;
   findReceiverByAccount: (accountOrPhone: string) => SavedReceiver | undefined;
   resetProfile: () => void;
@@ -162,6 +163,25 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
               ? next.realTransferEnabled
               : prev.realTransferEnabled === true,
         }));
+      },
+      patchProfile: (updater) => {
+        setProfile((prev) => {
+          const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+          return {
+            name: (next.name ?? prev.name).trim() || DEFAULT_USER_PROFILE.name,
+            accountName: (next.accountName ?? prev.accountName).trim() || DEFAULT_USER_PROFILE.accountName,
+            currency: ((next.currency ?? prev.currency).trim() || DEFAULT_USER_PROFILE.currency).toUpperCase(),
+            phoneNumber: (next.phoneNumber ?? prev.phoneNumber).trim(),
+            email: (next.email ?? prev.email).trim(),
+            balance: (next.balance ?? prev.balance).trim() || DEFAULT_USER_PROFILE.balance,
+            shadowBalance: (next.shadowBalance ?? prev.shadowBalance).trim() || DEFAULT_USER_PROFILE.shadowBalance,
+            savedReceivers: normalizeReceivers(next.savedReceivers ?? prev.savedReceivers),
+            realTransferEnabled:
+              typeof next.realTransferEnabled === 'boolean'
+                ? next.realTransferEnabled
+                : prev.realTransferEnabled === true,
+          };
+        });
       },
       updateEmail: (email: string) => {
         setProfile((prev) => ({ ...prev, email: email.trim() }));

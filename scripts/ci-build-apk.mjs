@@ -317,7 +317,11 @@ const ensureStaticWebExport = () => {
   );
   execSync(`"${path.join(webStageDir, 'node_modules', '.bin', 'next')}" build`, {
     cwd: webStageDir,
-    env: { ...env, NODE_ENV: 'production' },
+    env: {
+      ...env,
+      NODE_ENV: 'production',
+      NEXT_PUBLIC_APP_URL: env.NEXT_PUBLIC_APP_URL || 'https://cbe-pay1-aureceipt-et.vercel.app',
+    },
     stdio: 'inherit',
   });
   cachedStaticOutDir = path.join(webStageDir, 'out');

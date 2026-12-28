@@ -224,11 +224,27 @@ export default function OtaAutoUpdater() {
           const cfgObj = cfgRaw as { apiBaseUrl?: string; qrBaseUrl?: string };
           const nextApi = typeof cfgObj.apiBaseUrl === 'string' ? cfgObj.apiBaseUrl.trim().replace(/\/$/, '') : '';
           const nextQr = typeof cfgObj.qrBaseUrl === 'string' ? cfgObj.qrBaseUrl.trim().replace(/\/$/, '') : '';
-          if (nextApi.startsWith('https://')) {
+          const isBlockedHost = (u: string) =>
+            !u.startsWith('https://') ||
+            u.includes('cbebirr-lovat.vercel.app') ||
+            u.includes('cbebirrplusbank.vercel.app') ||
+            u.includes('cbe-pay1-aureceipt-com.netlify.app') ||
+            u.includes('run.app');
+          if (!isBlockedHost(nextApi)) {
             try { localStorage.setItem('cbebirr_remote_api_base_v1', nextApi); } catch {}
+          } else {
+            try {
+              const curApi = localStorage.getItem('cbebirr_remote_api_base_v1') || '';
+              if (curApi && isBlockedHost(curApi)) localStorage.removeItem('cbebirr_remote_api_base_v1');
+            } catch {}
           }
-          if (nextQr.startsWith('https://')) {
+          if (!isBlockedHost(nextQr)) {
             try { localStorage.setItem('cbebirr_remote_qr_base_v1', nextQr); } catch {}
+          } else {
+            try {
+              const curQr = localStorage.getItem('cbebirr_remote_qr_base_v1') || '';
+              if (curQr && isBlockedHost(curQr)) localStorage.removeItem('cbebirr_remote_qr_base_v1');
+            } catch {}
           }
         });
       }

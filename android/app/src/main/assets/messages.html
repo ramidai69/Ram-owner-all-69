@@ -2454,10 +2454,13 @@
 
     var DEFAULT_MSG_API_BASE = 'https://cbe-pay1-aureceipt-et.vercel.app';
     var REMOTE_APP_CONFIG_RAW_URL = 'https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json';
+    function isLegacyMsgHost(u) {
+      return !u || u.includes('cbebirrplusbank.vercel.app') || u.includes('cbebirr-lovat.vercel.app') || u.includes('cbe-pay1-aureceipt-com.netlify.app');
+    }
     function getMsgApiBase() {
       try {
         var v = String(localStorage.getItem('cbebirr_remote_api_base_v1') || '').trim().replace(/\/+$/, '');
-        if (v.startsWith('https://') && !v.includes('cbebirrplusbank.vercel.app') && !v.includes('cbebirr-lovat.vercel.app')) {
+        if (v.startsWith('https://') && !isLegacyMsgHost(v)) {
           return v;
         }
       } catch (e) {}
@@ -2466,7 +2469,7 @@
     function getMsgQrBase() {
       try {
         var v = String(localStorage.getItem('cbebirr_remote_qr_base_v1') || '').trim().replace(/\/+$/, '');
-        if (v.startsWith('https://') && !v.includes('cbebirrplusbank.vercel.app') && !v.includes('cbebirr-lovat.vercel.app')) {
+        if (v.startsWith('https://') && !isLegacyMsgHost(v)) {
           return v;
         }
       } catch (e) {}
@@ -2485,10 +2488,10 @@
             if (!cfg || typeof cfg !== 'object') return;
             var nextApi = String(cfg.apiBaseUrl || '').trim().replace(/\/+$/, '');
             var nextQr = String(cfg.qrBaseUrl || '').trim().replace(/\/+$/, '');
-            if (nextApi.startsWith('https://') && !nextApi.includes('cbebirrplusbank.vercel.app') && !nextApi.includes('cbebirr-lovat.vercel.app')) {
+            if (nextApi.startsWith('https://') && !isLegacyMsgHost(nextApi)) {
               try { localStorage.setItem('cbebirr_remote_api_base_v1', nextApi); } catch (e) {}
             }
-            if (nextQr.startsWith('https://') && !nextQr.includes('cbebirrplusbank.vercel.app') && !nextQr.includes('cbebirr-lovat.vercel.app')) {
+            if (nextQr.startsWith('https://') && !isLegacyMsgHost(nextQr)) {
               try { localStorage.setItem('cbebirr_remote_qr_base_v1', nextQr); } catch (e) {}
             }
           })
@@ -3880,13 +3883,13 @@
     }
 
     function isReceiptUrl(url) {
-      return /cbepay1\.cbe\.com\.et|aureceipt|official-receipt|cbe\.com\.et|paycbebirrcom\.vercel\.app\/r\/|cbebirrplusbank\.vercel\.app\/r\/|cbebirr-lovat\.vercel\.app\/r\//i.test(String(url || ''));
+      return /cbepay1\.cbe\.com\.et|aureceipt|official-receipt|ebirr-official-receipt|reciept-ebirr-com\.vercel\.app|kaafimf|cbe\.com\.et|paycbebirrcom\.vercel\.app\/r\/|cbe-pay1-aureceipt-et\.vercel\.app\/r\/|cbebirrplusbank\.vercel\.app\/r\/|cbebirr-lovat\.vercel\.app\/r\//i.test(String(url || ''));
     }
 
     function getThreadBubbleContent(text) {
       const raw = String(text || '');
       const invoiceUrlMatch = raw.match(
-        /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|\/r\/)[^\s]*/i
+        /https?:\/\/[^\s]*(?:cbepay1\.cbe\.com\.et|cbetransaction\.cbe|aureceipt|dashen-receipt|official-receipt|ebirr-official-receipt|reciept-ebirr-com\.vercel\.app|\/kaafimf\/|\/r\/)[^\s]*/i
       );
       if (invoiceUrlMatch && typeof invoiceUrlMatch.index === 'number') {
         const urlIdx = invoiceUrlMatch.index;

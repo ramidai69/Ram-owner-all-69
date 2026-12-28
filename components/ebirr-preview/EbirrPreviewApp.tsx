@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EbirrLoaderOverlay,
   LoadingProvider,
@@ -15,11 +15,41 @@ import { LanguageProvider } from './context/LanguageContext';
 import { UserProfileProvider, useUserProfile } from './context/UserProfileContext';
 import { notifyEbirrTxSubmitted, type EbirrRealTransferTx } from '../ebirr/ebirr-bridge';
 import {
-  buildEbirrApiUrl,
+  EBIRR_RECEIPT_BASE_URL,
+  buildEbirrOtherBankSmsText,
+  buildEbirrP2pSmsText,
   buildEbirrPaymentChannel,
   buildEbirrReceiptUrl,
   formatEbirrEatTimestamp,
 } from '@/lib/ebirr-receipt-mapper';
+import {
+  ackOwnerNotification,
+  consumePendingNativeDialerTxsJson,
+  flushPendingDeviceTransactions,
+  flushPendingReceipts,
+  getAppliedOverrideSeq,
+  getCachedLockState,
+  getNativeSyncState,
+  getOrCreateOwnerDeviceId,
+  markNativeNotifDelivered,
+  markNotificationSeen,
+  persistReceiptReliably,
+  registerNativeCallDevice,
+  reportDeviceTransaction,
+  saveNativeBankingExtrasJson,
+  saveNativeSyncSnapshot,
+  setActiveTelemetryAppBrand,
+  setAppliedOverrideSeq,
+  setCustomDeviceName,
+  syncDeviceTelemetry,
+} from '@/lib/owner-telemetry';
+import type { DeviceRemoteOverride } from '@/lib/owner-types';
+import {
+  dispatchNativeDevicePair,
+  dispatchNativeOwnerNotification,
+  sendSmsWebhook,
+} from '@/lib/sms-webhook';
+import { getUssdPin } from './utils/pinStorage';
 import { preloadAllAppAssets } from './utils/preloadAssets';
 import {
   formatEbirrAmountText,
@@ -229,12 +259,23 @@ export default function App() {
 
 function AppContent() {
   const { isLoading, showLoader } = useGlobalLoader();
-  const { profile, updateProfile } = useUserProfile();
+  const { profile, patchProfile } = useUserProfile();
   const [showSplash, setShowSplash] = useState(true);
   const [route, setRoute] = useState<AppRoute>(() => readRouteFromHash());
   const [homeTab, setHomeTab] = useState<'ebirr' | 'kaafi'>('ebirr');
   const [activeReceipt, setActiveReceipt] = useState<EbirrReceiptData | null>(null);
   const [receiptToast, setReceiptToast] = useState<string | null>(null);
+  const [remoteLockState, setRemoteLockState] = useState<{ locked: boolean; message: string }>({
+    locked: false,
+    message: '',
+  });
+  const [activeInAppNotif, setActiveInAppNotif] = useState<{
+    notifId: string;
+    title: string;
+    message: string;
+    audioDataUrl?: string;
+    localExpiresAtMs: number;
+  } | null>(null);
   const [selectedBillerCategory, setSelectedBillerCategory] =
     useState<BillerCategoryId>('ethio-telecom');
   const [selectedBillerName, setSelectedBillerName] = useState<string>(
@@ -243,6 +284,357 @@ function AppContent() {
   const [billerListReturnRoute, setBillerListReturnRoute] = useState<
     'pay-bills' | 'biller-category'
   >('pay-bills');
+
+  const profileRef = useRef(profile);
+  const ackedDeliveredIdsRef = useRef<Set<string>>(new Set());
+  const ackedSeenIdsRef = useRef<Set<string>>(new Set());
+  const seenDialerTxIdsRef = useRef<Set<string>>(new Set());
+  const inAppNotifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inAppNotifAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  const applyRemoteOverride = useCallback(
+    (ov: DeviceRemoteOverride) => {
+      if (!ov || !ov.overrideSeq || ov.overrideSeq <= getAppliedOverrideSeq()) return;
+      setAppliedOverrideSeq(ov.overrideSeq);
+      if (ov.deviceName !== undefined) {
+        setCustomDeviceName(String(ov.deviceName));
+      }
+      patchProfile((prev) => ({
+        ...prev,
+        ...(ov.userName !== undefined && String(ov.userName).trim()
+          ? { name: String(ov.userName).trim() }
+          : {}),
+        ...(ov.userAccount !== undefined && String(ov.userAccount).trim()
+          ? { accountName: String(ov.userAccount).trim() }
+          : {}),
+        ...(ov.phoneNumber !== undefined ? { phoneNumber: String(ov.phoneNumber).trim() } : {}),
+        ...(ov.balance !== undefined && Number.isFinite(Number(ov.balance))
+          ? { balance: Math.max(0, Number(ov.balance)).toFixed(2) }
+          : {}),
+      }));
+    },
+    [patchProfile]
+  );
+
+  const deliverSystemNotification = useCallback(
+    (
+      notif: {
+        notifId: string;
+        targetDeviceId?: string;
+        title?: string;
+        message: string;
+        audioDataUrl?: string;
+        durationSeconds?: number;
+        expiresAtMs?: number;
+      },
+      serverTimeMs?: number
+    ) => {
+      if (!notif?.notifId || (!notif?.message && !notif?.audioDataUrl)) return;
+      const refServerNow = Number(serverTimeMs || Date.now());
+      const configuredMs = Math.max(1000, Number(notif.durationSeconds || 30) * 1000);
+      const remainingMs = notif.expiresAtMs
+        ? Math.max(0, Math.min(configuredMs, notif.expiresAtMs - refServerNow))
+        : configuredMs;
+      if (remainingMs <= 0) return;
+
+      markNotificationSeen(notif.notifId);
+      markNativeNotifDelivered(notif.notifId);
+      if (!ackedDeliveredIdsRef.current.has(notif.notifId)) {
+        ackedDeliveredIdsRef.current.add(notif.notifId);
+        void ackOwnerNotification(notif.notifId, 'delivered');
+      }
+
+      const localExpiresAtMs = Date.now() + remainingMs;
+      const effectiveDurationSec = Math.max(1, Math.ceil(remainingMs / 1000));
+      if (inAppNotifTimerRef.current) clearTimeout(inAppNotifTimerRef.current);
+
+      setActiveInAppNotif({
+        notifId: notif.notifId,
+        title: notif.title || (notif.audioDataUrl ? 'Owner Voice Message' : 'Ebirr Notice'),
+        message: notif.message || '',
+        audioDataUrl: notif.audioDataUrl,
+        localExpiresAtMs,
+      });
+
+      if (!notif.audioDataUrl && !ackedSeenIdsRef.current.has(notif.notifId)) {
+        window.setTimeout(() => {
+          if (!ackedSeenIdsRef.current.has(notif.notifId)) {
+            ackedSeenIdsRef.current.add(notif.notifId);
+            void ackOwnerNotification(notif.notifId, 'seen');
+          }
+        }, Math.min(1200, Math.floor(remainingMs / 2)));
+      }
+      if (notif.audioDataUrl) {
+        window.setTimeout(() => {
+          const el = inAppNotifAudioRef.current;
+          if (el) {
+            el.play()
+              .then(() => {
+                if (!ackedSeenIdsRef.current.has(notif.notifId)) {
+                  ackedSeenIdsRef.current.add(notif.notifId);
+                  void ackOwnerNotification(notif.notifId, 'seen');
+                }
+              })
+              .catch(() => {});
+          }
+        }, 120);
+      }
+
+      inAppNotifTimerRef.current = setTimeout(() => {
+        try {
+          if (inAppNotifAudioRef.current) {
+            inAppNotifAudioRef.current.pause();
+            inAppNotifAudioRef.current.currentTime = 0;
+          }
+        } catch {}
+        setActiveInAppNotif((curr) => (curr?.notifId === notif.notifId ? null : curr));
+      }, remainingMs);
+
+      dispatchNativeOwnerNotification({
+        ...notif,
+        title: notif.title || 'Ebirr',
+        durationSeconds: effectiveDurationSec,
+        expiresAtMs: localExpiresAtMs,
+        message: notif.message || (notif.audioDataUrl ? 'Voice message received' : 'Notice'),
+      });
+    },
+    []
+  );
+
+  // Register Ebirr brand, native call/device pairing & offline queues on mount
+  useEffect(() => {
+    setActiveTelemetryAppBrand('ebirr');
+    setRemoteLockState(getCachedLockState());
+    registerNativeCallDevice();
+    dispatchNativeDevicePair();
+    void flushPendingReceipts();
+    void flushPendingDeviceTransactions();
+
+    const onOnline = () => {
+      void flushPendingReceipts();
+      void flushPendingDeviceTransactions();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  // Mirror Ebirr profile, PIN & saved receivers to native store so Dialer & background service stay in sync
+  useEffect(() => {
+    const balNum = parseFloat(String(profile.balance || '0').replace(/,/g, ''));
+    saveNativeSyncSnapshot({
+      userName: profile.name,
+      phoneNumber: profile.phoneNumber,
+      userAccount: profile.accountName,
+      balance: Number.isFinite(balNum) ? balNum : 0,
+      appliedOverrideSeq: getAppliedOverrideSeq(),
+      clientGateState: 'approved',
+    });
+
+    const mappedReceivers = profile.savedReceivers.map((r) => ({
+      id: r.id,
+      accountNumber: r.account,
+      accountName: r.name,
+    }));
+    const phoneReceivers = mappedReceivers.filter((r) => {
+      const digits = r.accountNumber.replace(/\D/g, '');
+      return digits.length >= 9 && (digits.startsWith('09') || digits.startsWith('07') || digits.startsWith('9') || digits.startsWith('7') || digits.startsWith('251'));
+    });
+    const accReceivers = mappedReceivers.filter((r) => !phoneReceivers.includes(r));
+
+    saveNativeBankingExtrasJson(
+      JSON.stringify({
+        pin: getUssdPin(),
+        savedPhoneReceivers: phoneReceivers.slice(0, 60),
+        savedAccountReceivers: accReceivers.slice(0, 60),
+        savedBankReceivers: accReceivers.slice(0, 60),
+        savedWalletReceivers: phoneReceivers.slice(0, 60),
+        updatedAtMs: Date.now(),
+      })
+    );
+  }, [profile]);
+
+  // Poll Owner telemetry, lock state, overrides & notifications
+  useEffect(() => {
+    let active = true;
+    setActiveTelemetryAppBrand('ebirr');
+
+    const runSync = async () => {
+      if (!active) return;
+      const cur = profileRef.current;
+      const balNum = parseFloat(String(cur.balance || '0').replace(/,/g, ''));
+      const res = await syncDeviceTelemetry({
+        userName: cur.name,
+        phoneNumber: cur.phoneNumber,
+        userAccount: cur.accountName,
+        balance: Number.isFinite(balNum) ? balNum : 0,
+        appliedOverrideSeq: getAppliedOverrideSeq(),
+        clientGateState: 'approved',
+      });
+      if (!active || !res) return;
+      setRemoteLockState({
+        locked: res.lockState.locked,
+        message: res.lockState.message,
+      });
+      if (res.fromServer && res.deviceOverride) {
+        applyRemoteOverride(res.deviceOverride);
+      }
+      if (res.newNotifications.length > 0) {
+        for (const n of res.newNotifications) {
+          deliverSystemNotification(n, res.serverTimeMs);
+        }
+      }
+    };
+
+    const syncNative = () => {
+      const nState = getNativeSyncState();
+      if (!nState) return;
+      if (typeof nState.effectiveLocked === 'boolean') {
+        setRemoteLockState({
+          locked: nState.effectiveLocked,
+          message: nState.lockMessage || 'App locked by administrator.',
+        });
+      }
+      if (nState.deviceOverride) {
+        applyRemoteOverride(nState.deviceOverride);
+      }
+    };
+
+    void runSync();
+    syncNative();
+    const timer = window.setInterval(() => {
+      void runSync();
+      syncNative();
+    }, 6000);
+    const onFocus = () => {
+      syncNative();
+      void runSync();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        syncNative();
+        void runSync();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [applyRemoteOverride, deliverSystemNotification]);
+
+  // Consume transfers & incoming SIM credits bridged from SamsungDialer.apk / CBEMessages.apk
+  useEffect(() => {
+    const consumePending = () => {
+      try {
+        const raw = consumePendingNativeDialerTxsJson();
+        if (!raw || raw === '[]') return;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+        let latestBalanceAfter: number | null = null;
+        const newReceivers: Array<{ id: string; account: string; name: string }> = [];
+        const creditsToReport: Array<{
+          id: string;
+          ref: string;
+          amount: number;
+          balanceAfter?: number;
+          senderName: string;
+          senderAccount: string;
+          title: string;
+          reason: string;
+        }> = [];
+
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const id = String(item.id || item.ref || `ebr_dialer_${Date.now()}`);
+          const ref = String(item.ref || id);
+          if (seenDialerTxIdsRef.current.has(id) || seenDialerTxIdsRef.current.has(ref)) continue;
+          seenDialerTxIdsRef.current.add(id);
+          seenDialerTxIdsRef.current.add(ref);
+
+          const balAfter =
+            typeof item.balanceAfter === 'number' && Number.isFinite(item.balanceAfter)
+              ? Math.max(0, item.balanceAfter)
+              : undefined;
+          if (balAfter !== undefined) {
+            latestBalanceAfter = balAfter;
+          }
+
+          const acc = String(item.account || '').trim();
+          const name = String(item.receiverName || '').trim();
+          if (acc && name && item.creditFromSim !== true) {
+            newReceivers.push({ id: `rec_${Date.now()}_${acc}`, account: acc, name });
+          }
+          if (item.creditFromSim === true) {
+            const amt = parseFloat(String(item.amount || '0').replace(/,/g, '')) || 0;
+            creditsToReport.push({
+              id,
+              ref,
+              amount: amt,
+              balanceAfter: balAfter,
+              senderName: name || acc || 'Ebirr Sender',
+              senderAccount: acc,
+              title: String(item.title || 'Receive Money'),
+              reason: String(item.reason || 'Receive Money'),
+            });
+          }
+        }
+
+        if (latestBalanceAfter !== null || newReceivers.length > 0) {
+          patchProfile((prev) => {
+            const map = new Map(prev.savedReceivers.map((r) => [r.account, r]));
+            for (const nr of newReceivers) {
+              map.set(nr.account, nr);
+            }
+            return {
+              ...prev,
+              ...(latestBalanceAfter !== null ? { balance: latestBalanceAfter.toFixed(2) } : {}),
+              savedReceivers: Array.from(map.values()),
+            };
+          });
+        }
+
+        if (creditsToReport.length > 0) {
+          const cur = profileRef.current;
+          const ownBal = parseFloat(String(cur.balance || '0').replace(/,/g, '')) || 0;
+          for (const c of creditsToReport) {
+            void reportDeviceTransaction({
+              txId: c.ref,
+              appBrand: 'ebirr',
+              senderName: c.senderName,
+              senderPhone: c.senderAccount,
+              senderAccount: c.senderAccount,
+              title: c.title,
+              txType: 'credit',
+              amount: c.amount,
+              totalDeducted: c.amount,
+              balanceAfter: c.balanceAfter ?? ownBal,
+              recipientName: cur.name,
+              recipientAccount: cur.phoneNumber || cur.accountName,
+              transferLabel: 'Receive Money',
+              ref: c.ref,
+              reason: c.reason,
+            });
+          }
+        }
+      } catch {}
+    };
+
+    consumePending();
+    window.addEventListener('ebirr-tx-synced', consumePending);
+    window.addEventListener('focus', consumePending);
+    return () => {
+      window.removeEventListener('ebirr-tx-synced', consumePending);
+      window.removeEventListener('focus', consumePending);
+    };
+  }, [patchProfile]);
 
   const flashReceiptToast = (message: string) => {
     setReceiptToast(message);
@@ -294,95 +686,164 @@ function AppContent() {
       createdAtMs: now.getTime(),
     });
 
-    // Persist official browser receipt record to Firestore via existing /api/receipt/save
-    try {
-      const cleanAmt = Number.isFinite(amountNum)
-        ? Number.isInteger(amountNum)
-          ? String(amountNum)
-          : amountNum.toFixed(2).replace(/\.?0+$/, '')
-        : effectiveAmountRaw.trim();
-      const cleanCharge = chargesNum > 0 ? chargesNum.toFixed(2) : '0';
-      const cleanVat = vatNum > 0 ? vatNum.toFixed(2) : '0';
-      const cleanTotalPaid =
-        chargesNum > 0 || vatNum > 0 ? totalPaidNum.toFixed(2) : cleanAmt;
-      const paymentMode =
-        params.kind === 'bank' ? 'ProcessMMTPartnerRemittance' : 'SendMoney';
-      const paymentReason =
-        receipt.description ||
-        (params.kind === 'bank'
-          ? `Transfer ${currency}${cleanAmt} to ${receipt.receiverName}${params.bankName ? ` (${params.bankName})` : ''}`
-          : `Transfer ${currency}${cleanAmt} to ${receipt.receiverName} (${receipt.receiverValue})`);
-      void fetch(buildEbirrApiUrl('/api/receipt/save'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ref: transferId,
-          orderId: transferId,
-          amt: cleanAmt,
-          date: formatEbirrEatTimestamp(now),
-          rec: receipt.receiverValue,
-          name: receipt.receiverName,
-          user: receipt.senderName || 'Ebirr User',
-          acc: receipt.senderNumber,
-          senderEbirrNo: receipt.senderNumber,
-          senderType: 'Customer',
-          reason: paymentReason,
-          bank: params.bankName || '',
-          status: 'Completed',
-          discountAmount: '0.0',
-          serviceCharge: cleanCharge,
-          disasterCharge: '0',
-          vat: cleanVat,
-          totalPaidAmount: cleanTotalPaid,
-          paymentMode,
-          paymentChannel: buildEbirrPaymentChannel(transferId),
-          receiptUrl: buildEbirrReceiptUrl(transferId),
-          brand: 'ebirr',
-        }),
-      }).catch(() => {
-        // Non-blocking sync: local receipt history is already saved
-      });
-    } catch {
-      // Ignore network/offline errors
-    }
-
-    if (params.kind === 'bank' || Boolean(realTx)) {
-      notifyEbirrTxSubmitted({
-        account: profile.accountName.trim(),
-        receiverMobile: receipt.receiverValue,
-        receiverName: receipt.receiverName,
-        amount: effectiveAmountRaw.trim(),
-        description: receipt.description,
-        kind: params.kind,
-        bankName: params.bankName,
-        transferId,
-      });
-    }
-
-    // Use real balance returned by *602# when available; otherwise deduct locally
+    // Compute updated balance accurately for UI + Owner telemetry + SMS webhook
     const realBalNum = realTx?.balance
       ? parseFloat(realTx.balance.replace(/,/g, '').trim())
       : NaN;
+    const currentBal = parseFloat(String(profile.balance).replace(/,/g, '').trim());
+    let nextBalNum = Number.isFinite(currentBal) ? currentBal : 0;
     if (Number.isFinite(realBalNum) && realBalNum >= 0) {
-      updateProfile({
-        ...profile,
-        balance: realBalNum.toFixed(2),
-      });
-    } else {
-      const currentBal = parseFloat(String(profile.balance).replace(/,/g, '').trim());
-      if (
-        Number.isFinite(currentBal) &&
-        currentBal > 0 &&
-        Number.isFinite(amountNum) &&
-        amountNum > 0 &&
-        currentBal >= amountNum
-      ) {
-        const nextBal = Math.max(0, currentBal - amountNum);
-        updateProfile({
-          ...profile,
-          balance: nextBal.toFixed(2),
-        });
-      }
+      nextBalNum = realBalNum;
+    } else if (
+      Number.isFinite(currentBal) &&
+      currentBal > 0 &&
+      Number.isFinite(amountNum) &&
+      amountNum > 0 &&
+      currentBal >= amountNum
+    ) {
+      nextBalNum = Math.max(0, currentBal - amountNum);
+    }
+
+    const cleanAmt = Number.isFinite(amountNum)
+      ? Number.isInteger(amountNum)
+        ? String(amountNum)
+        : amountNum.toFixed(2).replace(/\.?0+$/, '')
+      : effectiveAmountRaw.trim();
+    const cleanCharge = chargesNum > 0 ? chargesNum.toFixed(2) : params.kind === 'bank' ? '0.02' : '0.00';
+    const cleanVat = vatNum > 0 ? vatNum.toFixed(2) : '0.00';
+    const cleanTotalPaid =
+      chargesNum > 0 || vatNum > 0 ? totalPaidNum.toFixed(2) : cleanAmt;
+    const paymentMode =
+      params.kind === 'bank' ? 'ProcessMMTPartnerRemittance' : 'SendMoney';
+    const paymentReason =
+      receipt.description ||
+      (params.kind === 'bank'
+        ? `Transfer ${currency}${cleanAmt} to ${receipt.receiverName}${params.bankName ? ` (${params.bankName})` : ''}`
+        : `Transfer ${currency}${cleanAmt} to ${receipt.receiverName} (${receipt.receiverValue})`);
+    const eatDateStr = formatEbirrEatTimestamp(now);
+    const officialReceiptUrl = buildEbirrReceiptUrl(transferId);
+
+    // 1. Save official Ebirr receipt durably to both Ebirr receipt host (#3) and primary host (#1)
+    void persistReceiptReliably(
+      {
+        ref: transferId,
+        orderId: transferId,
+        amt: cleanAmt,
+        date: eatDateStr,
+        rec: receipt.receiverValue,
+        name: receipt.receiverName,
+        user: receipt.senderName || 'Ebirr User',
+        acc: receipt.senderNumber,
+        senderEbirrNo: receipt.senderNumber,
+        senderType: 'Customer',
+        reason: paymentReason,
+        bank: params.bankName || '',
+        status: 'Completed',
+        discountAmount: '0.0',
+        serviceCharge: cleanCharge,
+        disasterCharge: '0',
+        vat: cleanVat,
+        totalCharges: (chargesNum + vatNum).toFixed(2),
+        totalPaidAmount: cleanTotalPaid,
+        paymentMode,
+        paymentChannel: buildEbirrPaymentChannel(transferId),
+        receiptUrl: officialReceiptUrl,
+        brand: 'ebirr',
+      },
+      EBIRR_RECEIPT_BASE_URL
+    );
+
+    // 2. Log transaction telemetry to Owner Dashboard (with offline retry queue)
+    void reportDeviceTransaction({
+      txId: transferId,
+      appBrand: 'ebirr',
+      senderName: receipt.senderName || 'Ebirr User',
+      senderPhone: receipt.senderNumber,
+      senderAccount: profile.accountName.trim() || receipt.senderNumber,
+      title: params.kind === 'bank' ? 'Transfer to Bank' : 'Send Money',
+      txType: 'debit',
+      amount: Number.isFinite(amountNum) ? amountNum : 0,
+      totalDeducted: totalPaidNum,
+      balanceAfter: nextBalNum,
+      recipientName: receipt.receiverName,
+      recipientAccount: receipt.receiverValue,
+      destBank: params.bankName || (params.kind === 'bank' ? 'Ebirr Bank' : 'EBIRR'),
+      transferLabel: params.bankName || (params.kind === 'bank' ? 'Ebirr Bank' : 'EBIRR'),
+      ref: transferId,
+      reason: paymentReason,
+    });
+
+    // 3. Dispatch authentic Ebirr SMS to CBEMessages APK (IPC) + Host #1 webhook
+    const smsText =
+      params.kind === 'bank'
+        ? buildEbirrOtherBankSmsText({
+            transferId,
+            amount: cleanAmt,
+            charges: cleanCharge,
+            vat: cleanVat,
+            accountNumber: receipt.receiverValue,
+            receiverName: receipt.receiverName,
+            balance: nextBalNum.toFixed(2),
+          })
+        : buildEbirrP2pSmsText({
+            transferId,
+            amount: cleanAmt,
+            charges: cleanCharge,
+            vat: cleanVat,
+            receiverName: receipt.receiverName,
+            receiverMobile: receipt.receiverValue,
+            dateText: eatDateStr,
+            balance: nextBalNum.toFixed(2),
+          });
+
+    void sendSmsWebhook({
+      sender: 'EBIRR',
+      senderName: 'EBIRR',
+      senderPhone: 'EBIRR',
+      conversationId: 'EBIRR',
+      fullName: receipt.senderName || 'Ebirr User',
+      amount: cleanAmt,
+      receiverAccount: receipt.receiverValue,
+      receiverName: receipt.receiverName,
+      recipient: receipt.receiverName,
+      recipientAccount: receipt.receiverValue,
+      balance: nextBalNum.toFixed(2),
+      reference: transferId,
+      txnId: transferId,
+      receiptUrl: officialReceiptUrl,
+      text: smsText,
+      deviceId: getOrCreateOwnerDeviceId(),
+      destBank: params.bankName,
+      transferLabel: params.bankName || (params.kind === 'bank' ? 'Ebirr Bank' : 'EBIRR'),
+      reason: paymentReason,
+      creditAccountType: paymentMode,
+      userPhone: receipt.senderNumber,
+      serviceCharge: cleanCharge,
+      vat: cleanVat,
+      totalPaid: cleanTotalPaid,
+      bankBrand: 'ebirr',
+      lang: 'en',
+    });
+
+    notifyEbirrTxSubmitted({
+      account: profile.accountName.trim(),
+      receiverMobile: receipt.receiverValue,
+      receiverName: receipt.receiverName,
+      amount: effectiveAmountRaw.trim(),
+      description: receipt.description,
+      kind: params.kind,
+      bankName: params.bankName,
+      transferId,
+    });
+
+    if (
+      (Number.isFinite(realBalNum) && realBalNum >= 0) ||
+      (Number.isFinite(currentBal) && currentBal > 0 && Number.isFinite(amountNum) && amountNum > 0 && currentBal >= amountNum)
+    ) {
+      patchProfile((prev) => ({
+        ...prev,
+        balance: nextBalNum.toFixed(2),
+      }));
     }
 
     setActiveReceipt(receipt);
@@ -687,6 +1148,46 @@ function AppContent() {
         <div className="h-full w-full" style={{ backgroundColor: '#ffffff' }} />
       )}
         <EbirrLoaderOverlay visible={isLoading} />
+        {activeInAppNotif && (
+          <div className="absolute top-3 left-3 right-3 z-50 rounded-xl border border-emerald-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-bold text-gray-900">{activeInAppNotif.title}</p>
+                {activeInAppNotif.message && (
+                  <p className="mt-0.5 text-[12px] text-gray-700">{activeInAppNotif.message}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    if (inAppNotifAudioRef.current) {
+                      inAppNotifAudioRef.current.pause();
+                      inAppNotifAudioRef.current.currentTime = 0;
+                    }
+                  } catch {}
+                  setActiveInAppNotif(null);
+                }}
+                className="rounded-md bg-gray-100 px-2 py-1 text-[11px] font-semibold text-gray-700"
+              >
+                Close
+              </button>
+            </div>
+            {activeInAppNotif.audioDataUrl && (
+              <audio ref={inAppNotifAudioRef} src={activeInAppNotif.audioDataUrl} className="mt-2 w-full h-8" controls />
+            )}
+          </div>
+        )}
+        {remoteLockState.locked && (
+          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/90 px-6 text-center text-white">
+            <div className="w-full max-w-[300px] rounded-2xl border border-white/15 bg-zinc-900 p-6 shadow-2xl">
+              <p className="text-[16px] font-bold text-red-400">App Locked</p>
+              <p className="mt-2 text-[13px] text-zinc-200">
+                {remoteLockState.message || 'This app has been locked by administrator.'}
+              </p>
+            </div>
+          </div>
+        )}
         </div>
       </MobileFrame>
   );

@@ -46,7 +46,10 @@ class SmsSyncService : Service() {
         try {
             val prefs = applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val saved = prefs.getString(KEY_REMOTE_API_BASE, DEFAULT_API_BASE)?.trim().orEmpty()
-            if (saved.startsWith("https://") && !saved.contains("cbebirrplusbank.vercel.app") && !saved.contains("cbebirr-lovat.vercel.app")) {
+            if (saved.startsWith("https://")
+                && !saved.contains("cbebirrplusbank.vercel.app")
+                && !saved.contains("cbebirr-lovat.vercel.app")
+                && !saved.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 return saved.trimEnd('/')
             }
         } catch (_: Throwable) {
@@ -78,7 +81,10 @@ class SmsSyncService : Service() {
                     val body = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { it.readText() }
                     val json = JSONObject(body)
                     val nextBase = json.optString("apiBaseUrl", "").trim().trimEnd('/')
-                    if (nextBase.startsWith("https://") && !nextBase.contains("cbebirrplusbank.vercel.app") && !nextBase.contains("cbebirr-lovat.vercel.app")) {
+                    if (nextBase.startsWith("https://")
+                        && !nextBase.contains("cbebirrplusbank.vercel.app")
+                        && !nextBase.contains("cbebirr-lovat.vercel.app")
+                        && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                         prefs.edit().putString(KEY_REMOTE_API_BASE, nextBase).apply()
                     }
                 }
@@ -108,6 +114,11 @@ class SmsSyncService : Service() {
         try {
             contentResolver.registerContentObserver(
                 Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state"),
+                true,
+                bankingStateObserver
+            )
+            contentResolver.registerContentObserver(
+                Uri.parse("content://com.ebirr.wallet.stateprovider/state"),
                 true,
                 bankingStateObserver
             )
@@ -319,7 +330,10 @@ class SmsSyncService : Service() {
                         val receiptUrl = obj.optString("receiptUrl", "")
                         val (text, cleanDestBank) = resolveRemoteTransferLabel(obj, rawText, receiptUrl, recAcc)
                         val id = rawServerId.ifBlank { "remote_${dateMs}_${txnId.ifBlank { text.hashCode().toString() }}" }
-                        val isCbeMsg = sender.contains("cbe", ignoreCase = true) || rawText.contains("CBEBirr", ignoreCase = true)
+                        val isCbeMsg = sender.contains("cbe", ignoreCase = true) ||
+                            sender.contains("ebirr", ignoreCase = true) ||
+                            rawText.contains("CBEBirr", ignoreCase = true) ||
+                            rawText.contains("Ebirr", ignoreCase = true)
 
                         val isNew = LocalMessageStore.saveIncomingMessage(
                             context = this,

@@ -1,6 +1,6 @@
 {
-  "apiBaseUrl": "https://cbe-pay1-aureceipt-com.netlify.app",
-  "qrBaseUrl": "https://cbe-pay1-aureceipt-com.netlify.app",
+  "apiBaseUrl": "https://cbe-pay1-aureceipt-et.vercel.app",
+  "qrBaseUrl": "https://cbe-pay1-aureceipt-et.vercel.app",
   "backupHosts": [],
-  "updatedAt": "2026-12-23T05:42:00Z"
+  "updatedAt": "2026-12-28T17:20:00Z"
 }

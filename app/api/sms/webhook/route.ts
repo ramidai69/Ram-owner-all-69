@@ -7,6 +7,12 @@ import {
   formatCbeShortDateTime,
   generateCbeDlTxnId,
 } from '@/lib/sms-webhook';
+import {
+  buildEbirrOtherBankSmsText,
+  buildEbirrP2pSmsText,
+  buildEbirrReceiptUrl,
+  formatEbirrEatTimestamp,
+} from '@/lib/ebirr-receipt-mapper';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,17 +99,29 @@ export async function POST(req: NextRequest) {
       const isDashenSms =
         item.bankBrand === 'dashen' ||
         String(item.sender || item.senderName || '').toLowerCase().includes('dashen');
+      const isEbirrSms =
+        !isDashenSms &&
+        (item.bankBrand === 'ebirr' ||
+          String(item.sender || item.senderName || '').toLowerCase().includes('ebirr'));
       let sender = item.sender || item.senderName || item.bank;
       if (isDashenSms) {
         sender = 'DashenBank';
+      } else if (isEbirrSms) {
+        sender = 'EBIRR';
       } else if (!sender || sender === 'All Banks' || sender.toLowerCase().includes('cbe')) {
         sender = 'CBEBirr';
       }
       let conversationId =
         item.conversationId ||
-        (isDashenSms ? 'DashenBank' : sender.toLowerCase().includes('cbe') ? 'CBEBirr' : sender);
+        (isDashenSms
+          ? 'DashenBank'
+          : isEbirrSms
+            ? 'EBIRR'
+            : sender.toLowerCase().includes('cbe')
+              ? 'CBEBirr'
+              : sender);
       if (conversationId === 'All Banks') {
-        conversationId = isDashenSms ? 'DashenBank' : 'CBEBirr';
+        conversationId = isDashenSms ? 'DashenBank' : isEbirrSms ? 'EBIRR' : 'CBEBirr';
       }
       let text = item.text || item.message || item.body || item.sms || '';
       const isWrongPinMsg =
@@ -137,37 +155,61 @@ export async function POST(req: NextRequest) {
             : undefined;
       const rawDestBank = item.destBank || item.bank || '';
       const destBank =
-        rawDestBank && !/^(all banks|cbebirr|cbe birr|cbe|dashen|dashen bank|dashenbank)$/i.test(String(rawDestBank).trim())
+        rawDestBank && !/^(all banks|cbebirr|cbe birr|cbe|dashen|dashen bank|dashenbank|ebirr)$/i.test(String(rawDestBank).trim())
           ? String(rawDestBank).trim()
           : undefined;
       const isPhoneRec = Boolean(recipientAccount && (String(recipientAccount).startsWith('09') || String(recipientAccount).startsWith('07')));
       const transferLabel =
         (item.transferLabel && String(item.transferLabel).trim()) ||
         destBank ||
-        (isDashenSms ? 'Dashen Bank' : isPhoneRec ? 'CBEBirr' : 'CBE');
+        (isDashenSms ? 'Dashen Bank' : isEbirrSms ? (isPhoneRec ? 'EBIRR' : 'Ebirr Bank') : isPhoneRec ? 'CBEBirr' : 'CBE');
       let receiptUrl = isWrongPinMsg ? '' : item.receiptUrl;
 
-      if (!isWrongPinMsg && !receiptUrl && txnId && (isDashenSms || sender.toLowerCase().includes('cbe') || item.isBank)) {
-        receiptUrl = buildOfficialReceiptUrl(
-          txnId,
-          senderPhone,
-          amount,
-          recipient,
-          fullName,
-          recipientAccount,
-          item.date,
-          item.reason || (destBank ? `Transfer to ${destBank}` : isPhoneRec ? 'Customer transfer to other banks via IPS' : undefined),
-          destBank,
-          serviceCharge,
-          vat,
-          totalPaid,
-          isDashenSms ? 'dashen' : 'cbebirr'
-        );
+      if (!isWrongPinMsg && !receiptUrl && txnId && (isDashenSms || isEbirrSms || sender.toLowerCase().includes('cbe') || item.isBank)) {
+        receiptUrl = isEbirrSms
+          ? buildEbirrReceiptUrl(txnId)
+          : buildOfficialReceiptUrl(
+              txnId,
+              senderPhone,
+              amount,
+              recipient,
+              fullName,
+              recipientAccount,
+              item.date,
+              item.reason || (destBank ? `Transfer to ${destBank}` : isPhoneRec ? 'Customer transfer to other banks via IPS' : undefined),
+              destBank,
+              serviceCharge,
+              vat,
+              totalPaid,
+              isDashenSms ? 'dashen' : 'cbebirr'
+            );
       }
 
       if (!text) {
         if (isDashenSms) {
           text = `Dear ${fullName}, ETB ${amount || '50.00'} has been debited from your Dashen Bank account to ${recipientAccount || ''} - ${recipient || 'Dashen Customer'} (${transferLabel}) on ${new Date().toLocaleString()}. Ref: ${txnId || 'FT26114DSH88'}. Current balance: ETB ${balance || '500.00'}. Thank you for banking with Dashen Bank! Receipt: ${receiptUrl || ''}`;
+        } else if (isEbirrSms) {
+          const isEbirrBank = Boolean(destBank) || !isPhoneRec;
+          text = isEbirrBank
+            ? buildEbirrOtherBankSmsText({
+                transferId: txnId,
+                amount: amount || '50.00',
+                charges: serviceCharge || '0.02',
+                vat: vat || '0.00',
+                accountNumber: recipientAccount || '',
+                receiverName: recipient || 'Ebirr Customer',
+                balance: balance || '0.00',
+              })
+            : buildEbirrP2pSmsText({
+                transferId: txnId,
+                amount: amount || '50.00',
+                charges: serviceCharge || '0.00',
+                vat: vat || '0.00',
+                receiverName: recipient || 'Ebirr Customer',
+                receiverMobile: recipientAccount || '',
+                dateText: formatEbirrEatTimestamp(item.date ? new Date(item.date) : new Date()),
+                balance: balance || '0.00',
+              });
         } else {
           text = buildCbeSmsText({
             fullName,

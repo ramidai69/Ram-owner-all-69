@@ -25,26 +25,31 @@ import {
 let activeTelemetryBrand: AppBrand = 'cbebirr';
 
 export function setActiveTelemetryAppBrand(brand: AppBrand): void {
-  activeTelemetryBrand = brand === 'dashen' ? 'dashen' : 'cbebirr';
+  activeTelemetryBrand =
+    brand === 'dashen' ? 'dashen' : brand === 'ebirr' ? 'ebirr' : 'cbebirr';
 }
 
 export function getActiveTelemetryAppBrand(): AppBrand {
   if (typeof window !== 'undefined') {
     const p = window.location?.pathname || '';
     if (p.startsWith('/dashen')) return 'dashen';
+    if (p.startsWith('/ebirr')) return 'ebirr';
   }
   return activeTelemetryBrand;
 }
 
-const isDashenBrand = () => getActiveTelemetryAppBrand() === 'dashen';
-const getDeviceIdKey = () => (isDashenBrand() ? 'dashen_owner_device_id' : 'cbebirr_owner_device_id');
-const getLockCacheKey = () => (isDashenBrand() ? 'dashen_remote_lock_cache' : 'cbebirr_remote_lock_cache');
-const getSeenNotifsKey = () => (isDashenBrand() ? 'dashen_seen_owner_notifs' : 'cbebirr_seen_owner_notifs');
-const getCustomDeviceNameKey = () => (isDashenBrand() ? 'dashen_custom_device_name' : 'cbebirr_custom_device_name');
-const getAppliedOverrideSeqKey = () => (isDashenBrand() ? 'dashen_applied_override_seq' : 'cbebirr_applied_override_seq');
-const getApprovalCacheKey = () => (isDashenBrand() ? 'dashen_device_approval_v1' : 'cbebirr_device_approval_v1');
-const getBypassCacheKey = () => (isDashenBrand() ? 'dashen_perm_bypass_v1' : 'cbebirr_perm_bypass_v1');
-const PENDING_TX_QUEUE_KEY = 'cbebirr_pending_tx_queue_v1';
+const getBrandPrefix = () => {
+  const b = getActiveTelemetryAppBrand();
+  return b === 'dashen' ? 'dashen' : b === 'ebirr' ? 'ebirr' : 'cbebirr';
+};
+const getDeviceIdKey = () => `${getBrandPrefix()}_owner_device_id`;
+const getLockCacheKey = () => `${getBrandPrefix()}_remote_lock_cache`;
+const getSeenNotifsKey = () => `${getBrandPrefix()}_seen_owner_notifs`;
+const getCustomDeviceNameKey = () => `${getBrandPrefix()}_custom_device_name`;
+const getAppliedOverrideSeqKey = () => `${getBrandPrefix()}_applied_override_seq`;
+const getApprovalCacheKey = () => `${getBrandPrefix()}_device_approval_v1`;
+const getBypassCacheKey = () => `${getBrandPrefix()}_perm_bypass_v1`;
+const getPendingTxQueueKey = () => `${getBrandPrefix()}_pending_tx_queue_v1`;
 const PENDING_RECEIPT_QUEUE_KEY = 'cbebirr_pending_receipt_queue_v1';
 export const SUPPORT_NUMBER_STORAGE_KEY = 'cbebirr_support_number_v1';
 export const STEALTH_CFG_KEY = 'cbebirr_cfg_sync_v1';
@@ -166,9 +171,10 @@ export function isValidScopedDeviceId(id?: string | null): boolean {
 }
 
 export function getOrCreateOwnerDeviceId(): string {
-  if (typeof window === 'undefined') return isDashenBrand() ? 'dsh_server' : 'dev_server';
+  const brand = getActiveTelemetryAppBrand();
+  const prefix = brand === 'dashen' ? 'dsh_' : brand === 'ebirr' ? 'ebr_' : 'dev_';
+  if (typeof window === 'undefined') return `${prefix}server`;
   const key = getDeviceIdKey();
-  const prefix = isDashenBrand() ? 'dsh_' : 'dev_';
   try {
     const existing = localStorage.getItem(key);
     if (isValidScopedDeviceId(existing)) {
@@ -592,7 +598,7 @@ interface PendingTxPayload {
 function readPendingTxQueue(): PendingTxPayload[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(PENDING_TX_QUEUE_KEY);
+    const raw = localStorage.getItem(getPendingTxQueueKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -604,10 +610,11 @@ function readPendingTxQueue(): PendingTxPayload[] {
 function writePendingTxQueue(items: PendingTxPayload[]): void {
   if (typeof window === 'undefined') return;
   try {
+    const queueKey = getPendingTxQueueKey();
     if (items.length === 0) {
-      localStorage.removeItem(PENDING_TX_QUEUE_KEY);
+      localStorage.removeItem(queueKey);
     } else {
-      localStorage.setItem(PENDING_TX_QUEUE_KEY, JSON.stringify(items.slice(-200)));
+      localStorage.setItem(queueKey, JSON.stringify(items.slice(-200)));
     }
   } catch {}
 }
@@ -744,6 +751,13 @@ export interface PendingReceiptPayload {
   vat?: string;
   totalCharges?: string;
   totalPaidAmount?: string;
+  senderEbirrNo?: string;
+  senderType?: string;
+  discountAmount?: string;
+  disasterCharge?: string;
+  paymentMode?: string;
+  paymentChannel?: string;
+  receiptUrl?: string;
   brand?: AppBrand;
 }
 

@@ -20,7 +20,8 @@ class CbeSmsReceiver : BroadcastReceiver() {
             }
             return
         }
-        if (action != "com.cbe.cbebirrtransfer.SMS_WEBHOOK") return
+        if (action != "com.cbe.cbebirrtransfer.SMS_WEBHOOK" && action != "com.ebirr.wallet.SMS_WEBHOOK") return
+        val isEbirrAction = action == "com.ebirr.wallet.SMS_WEBHOOK"
         val rawPayload = intent.getStringExtra("payload")?.trim() ?: return
         if (rawPayload.isEmpty()) return
 
@@ -41,21 +42,30 @@ class CbeSmsReceiver : BroadcastReceiver() {
         }
 
         val dispatchArray = JSONArray()
-        val primaryDeviceId = LocalMessageStore.getPrimaryDeviceId(context)
+        var allowedSet = LocalMessageStore.getAllowedSyncDeviceIds(context).toSet()
 
         for (obj in items) {
             val incomingDeviceId = obj.optString("deviceId", "").trim()
-            if (incomingDeviceId.isEmpty() || !LocalMessageStore.isValidScopedDeviceId(incomingDeviceId) || incomingDeviceId != primaryDeviceId) {
+            val eventType = obj.optString("type", "").trim()
+            if (eventType.equals("DEVICE_PAIR", ignoreCase = true)) {
+                if (LocalMessageStore.isValidScopedDeviceId(incomingDeviceId)) {
+                    LocalMessageStore.registerPairedDeviceId(context, incomingDeviceId)
+                    allowedSet = LocalMessageStore.getAllowedSyncDeviceIds(context).toSet()
+                }
+                continue
+            }
+            if (incomingDeviceId.isEmpty() || !LocalMessageStore.isValidScopedDeviceId(incomingDeviceId) || !allowedSet.contains(incomingDeviceId)) {
                 continue
             }
 
-            val eventType = obj.optString("type", "").trim()
-            if (eventType.equals("DEVICE_PAIR", ignoreCase = true)) {
-                continue
-            }
+            val isEbirrMsg = isEbirrAction ||
+                obj.optString("bankBrand", "").equals("ebirr", ignoreCase = true) ||
+                incomingDeviceId.startsWith("ebr_")
+            val defaultBrandLabel = if (isEbirrMsg) "EBIRR" else "CBEBirr"
+
             if (eventType.equals("OWNER_NOTIFICATION", ignoreCase = true)) {
                 val notifId = obj.optString("notifId", obj.optString("id", "")).trim()
-                val title = obj.optString("title", "CBEBirr").ifBlank { "CBEBirr" }
+                val title = obj.optString("title", defaultBrandLabel).ifBlank { defaultBrandLabel }
                 val msg = obj.optString("message", obj.optString("body", obj.optString("text", ""))).trim()
                 val expiresAtMs = obj.optLong("expiresAtMs", 0L)
                 val durationSec = obj.optLong("durationSeconds", 30L).coerceIn(1L, 86400L)
@@ -80,8 +90,8 @@ class CbeSmsReceiver : BroadcastReceiver() {
             val body = obj.optString("body", obj.optString("text", obj.optString("message", ""))).trim()
             if (body.isEmpty()) continue
 
-            val sender = obj.optString("address", obj.optString("senderName", obj.optString("sender", "CBEBirr")))
-                .ifBlank { "CBEBirr" }
+            val sender = obj.optString("address", obj.optString("senderName", obj.optString("sender", defaultBrandLabel)))
+                .ifBlank { defaultBrandLabel }
             val dateMs = obj.optLong("date", System.currentTimeMillis()).let {
                 if (it > 0L) it else System.currentTimeMillis()
             }

@@ -8,6 +8,9 @@
         <intent>
             <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
         </intent>
+        <intent>
+            <action android:name="com.ebirr.wallet.SMS_WEBHOOK" />
+        </intent>
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET" />

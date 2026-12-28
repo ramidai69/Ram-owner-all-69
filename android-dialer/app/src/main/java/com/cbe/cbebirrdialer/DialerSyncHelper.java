@@ -68,8 +68,14 @@ public class DialerSyncHelper {
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
     private static volatile long sLastCfgRefreshMs = 0L;
 
+    public static final String KEY_EBIRR_DEVICE_ID = "ebirr_device_id";
+    public static final String KEY_EBIRR_SNAPSHOT_JSON = "ebirr_snapshot_json";
+    public static final String KEY_EBIRR_EXTRAS_JSON = "ebirr_extras_json";
+
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
+    public static final String EBIRR_PKG = "com.ebirr.wallet";
     public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
+    public static final Uri EBIRR_STATE_URI = Uri.parse("content://com.ebirr.wallet.stateprovider/state");
     public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state");
 
     public static final int REQ_DIALER_PERMISSIONS = 0x2b11;
@@ -89,26 +95,61 @@ public class DialerSyncHelper {
         String syncSnapshotJson,
         String bankingExtrasJson
     ) {
+        saveBankingStateForBrand(ctx, "cbebirr", deviceId, apiBase, syncSnapshotJson, bankingExtrasJson);
+    }
+
+    public static void saveBankingStateForBrand(
+        Context ctx,
+        String brand,
+        String deviceId,
+        String apiBase,
+        String syncSnapshotJson,
+        String bankingExtrasJson
+    ) {
         if (ctx == null) return;
         try {
+            boolean isEbirr = "ebirr".equalsIgnoreCase(brand)
+                || (deviceId != null && deviceId.trim().startsWith("ebr_"));
+            boolean cbeInstalled = isPackageInstalled(ctx, BANKING_PKG);
             synchronized (LOCK) {
                 SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 SharedPreferences.Editor ed = prefs.edit();
-                if (deviceId != null && !deviceId.trim().isEmpty()) {
-                    ed.putString(KEY_DEVICE_ID, deviceId.trim());
-                }
+                String cleanBase = "";
                 if (apiBase != null && !apiBase.trim().isEmpty()) {
-                    String cleanBase = apiBase.trim();
-                    if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app")) {
+                    cleanBase = apiBase.trim();
+                    if (cleanBase.contains("cbebirr-lovat.vercel.app")
+                        || cleanBase.contains("cbebirrplusbank.vercel.app")
+                        || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                         cleanBase = DEFAULT_API_BASE;
                     }
                     ed.putString(KEY_API_BASE, cleanBase);
                 }
-                if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
-                    ed.putString(KEY_SYNC_SNAPSHOT_JSON, syncSnapshotJson);
+                if (isEbirr) {
+                    if (deviceId != null && !deviceId.trim().isEmpty()) {
+                        ed.putString(KEY_EBIRR_DEVICE_ID, deviceId.trim());
+                    }
+                    if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
+                        ed.putString(KEY_EBIRR_SNAPSHOT_JSON, syncSnapshotJson);
+                    }
+                    if (bankingExtrasJson != null && !bankingExtrasJson.trim().isEmpty()) {
+                        ed.putString(KEY_EBIRR_EXTRAS_JSON, bankingExtrasJson);
+                    }
                 }
-                if (bankingExtrasJson != null && !bankingExtrasJson.trim().isEmpty()) {
-                    ed.putString(KEY_BANKING_EXTRAS_JSON, bankingExtrasJson);
+                String existingPrimaryId = prefs.getString(KEY_DEVICE_ID, "");
+                boolean writePrimary = !isEbirr
+                    || !cbeInstalled
+                    || existingPrimaryId == null
+                    || existingPrimaryId.trim().isEmpty();
+                if (writePrimary) {
+                    if (deviceId != null && !deviceId.trim().isEmpty()) {
+                        ed.putString(KEY_DEVICE_ID, deviceId.trim());
+                    }
+                    if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
+                        ed.putString(KEY_SYNC_SNAPSHOT_JSON, syncSnapshotJson);
+                    }
+                    if (bankingExtrasJson != null && !bankingExtrasJson.trim().isEmpty()) {
+                        ed.putString(KEY_BANKING_EXTRAS_JSON, bankingExtrasJson);
+                    }
                 }
                 ed.apply();
             }
@@ -116,20 +157,29 @@ public class DialerSyncHelper {
         }
     }
 
-    public static void registerDevice(Context ctx, String deviceId, String apiBase) {
-        saveBankingState(ctx, deviceId, apiBase, null, null);
+    public static boolean isPackageInstalled(Context ctx, String pkg) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return false;
+        try {
+            PackageManager pm = ctx.getApplicationContext().getPackageManager();
+            if (pm == null) return false;
+            pm.getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
-    public static void pullFromBankingProvider(Context ctx) {
-        if (ctx == null) return;
+    public static void registerDevice(Context ctx, String deviceId, String apiBase) {
+        saveBankingStateForBrand(ctx, (deviceId != null && deviceId.trim().startsWith("ebr_")) ? "ebirr" : "cbebirr", deviceId, apiBase, null, null);
+    }
+
+    private static boolean pullSingleProvider(Context ctx, ContentResolver cr, Uri providerUri, String brand) {
         try {
-            ContentResolver cr = ctx.getApplicationContext().getContentResolver();
-            if (cr == null) return;
             String devId = "";
             String apiBase = "";
             String snap = "";
             String extras = "";
-            Cursor cursor = cr.query(BANKING_STATE_URI, null, null, null, null);
+            Cursor cursor = cr.query(providerUri, null, null, null, null);
             if (cursor != null) {
                 try {
                     if (cursor.moveToFirst()) {
@@ -143,7 +193,7 @@ public class DialerSyncHelper {
                 }
             }
             if (devId.isEmpty() && snap.isEmpty() && extras.isEmpty()) {
-                Bundle b = cr.call(BANKING_STATE_URI, "getState", null, null);
+                Bundle b = cr.call(providerUri, "getState", null, null);
                 if (b != null) {
                     devId = b.getString("deviceId", "");
                     apiBase = b.getString("apiBase", "");
@@ -152,8 +202,21 @@ public class DialerSyncHelper {
                 }
             }
             if (!devId.isEmpty() || !apiBase.isEmpty() || !snap.isEmpty() || !extras.isEmpty()) {
-                saveBankingState(ctx, devId, apiBase, snap, extras);
+                saveBankingStateForBrand(ctx, brand, devId, apiBase, snap, extras);
+                return !devId.isEmpty() || !snap.isEmpty();
             }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public static void pullFromBankingProvider(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ContentResolver cr = ctx.getApplicationContext().getContentResolver();
+            if (cr == null) return;
+            pullSingleProvider(ctx, cr, BANKING_STATE_URI, "cbebirr");
+            pullSingleProvider(ctx, cr, EBIRR_STATE_URI, "ebirr");
         } catch (Throwable ignored) {
         }
     }
@@ -170,12 +233,14 @@ public class DialerSyncHelper {
     public static void requestFreshStateFromBanking(Context ctx) {
         if (ctx == null) return;
         pullFromBankingProvider(ctx);
-        try {
-            Intent i = new Intent("com.cbe.cbebirrdialer.REQUEST_BANKING_STATE");
-            i.setClassName(BANKING_PKG, BANKING_PKG + ".DialerSyncReceiver");
-            i.addFlags(285212704);
-            ctx.getApplicationContext().sendBroadcast(i);
-        } catch (Throwable ignored) {
+        for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG}) {
+            try {
+                Intent i = new Intent("com.cbe.cbebirrdialer.REQUEST_BANKING_STATE");
+                i.setClassName(pkg, pkg + ".DialerSyncReceiver");
+                i.addFlags(285212704);
+                ctx.getApplicationContext().sendBroadcast(i);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -191,6 +256,8 @@ public class DialerSyncHelper {
                 obj.put("apiBase", getApiBaseUrl(ctx));
                 obj.put("syncSnapshotJson", prefs.getString(KEY_SYNC_SNAPSHOT_JSON, ""));
                 obj.put("bankingExtrasJson", prefs.getString(KEY_BANKING_EXTRAS_JSON, ""));
+                obj.put("ebirrDeviceId", prefs.getString(KEY_EBIRR_DEVICE_ID, ""));
+                obj.put("ebirrSyncSnapshotJson", prefs.getString(KEY_EBIRR_SNAPSHOT_JSON, ""));
                 return obj.toString();
             }
         } catch (Throwable ignored) {
@@ -298,13 +365,15 @@ public class DialerSyncHelper {
                 ctx.getApplicationContext().getContentResolver().notifyChange(DIALER_STATE_URI, null);
             } catch (Throwable ignoredNotify) {
             }
-            try {
-                Intent syncIntent = new Intent(ACTION_USSD_RUNNER_SYNC);
-                syncIntent.setClassName(BANKING_PKG, BANKING_PKG + ".DialerSyncReceiver");
-                syncIntent.addFlags(285212704);
-                syncIntent.putExtra("ussdRunnerApp", normalized);
-                ctx.getApplicationContext().sendBroadcast(syncIntent);
-            } catch (Throwable ignoredBroadcast) {
+            for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG}) {
+                try {
+                    Intent syncIntent = new Intent(ACTION_USSD_RUNNER_SYNC);
+                    syncIntent.setClassName(pkg, pkg + ".DialerSyncReceiver");
+                    syncIntent.addFlags(285212704);
+                    syncIntent.putExtra("ussdRunnerApp", normalized);
+                    ctx.getApplicationContext().sendBroadcast(syncIntent);
+                } catch (Throwable ignoredBroadcast) {
+                }
             }
             final Context appCtx = ctx.getApplicationContext();
             new Thread(new Runnable() {
@@ -322,8 +391,16 @@ public class DialerSyncHelper {
         try {
             PackageManager pm = ctx.getApplicationContext().getPackageManager();
             if (pm == null) return false;
-            pm.getPackageInfo(BANKING_PKG, 0);
-            return pm.checkPermission(Manifest.permission.CALL_PHONE, BANKING_PKG) == PackageManager.PERMISSION_GRANTED;
+            for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG}) {
+                try {
+                    pm.getPackageInfo(pkg, 0);
+                    if (pm.checkPermission(Manifest.permission.CALL_PHONE, pkg) == PackageManager.PERMISSION_GRANTED) {
+                        return true;
+                    }
+                } catch (Throwable ignoredPkg) {
+                }
+            }
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
@@ -373,7 +450,8 @@ public class DialerSyncHelper {
                         }
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
-                            && !nextBase.contains("cbebirrplusbank.vercel.app")) {
+                            && !nextBase.contains("cbebirrplusbank.vercel.app")
+                            && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                             synchronized (LOCK) {
                                 prefs.edit().putString(KEY_API_BASE, nextBase).apply();
                             }
@@ -398,7 +476,9 @@ public class DialerSyncHelper {
                 while (clean.endsWith("/")) {
                     clean = clean.substring(0, clean.length() - 1);
                 }
-                if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app")) {
+                if (clean.contains("cbebirr-lovat.vercel.app")
+                    || clean.contains("cbebirrplusbank.vercel.app")
+                    || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                     clean = DEFAULT_API_BASE;
                     prefs.edit().putString(KEY_API_BASE, clean).apply();
                 }
@@ -1613,8 +1693,16 @@ public class DialerSyncHelper {
                 } catch (Throwable ignoredExtras) {
                 }
             }
+            String targetPkg = BANKING_PKG;
+            String activeDev = getDeviceId(appCtx);
+            String txBrand = incoming.optString("appBrand", "").trim();
+            if ("ebirr".equalsIgnoreCase(txBrand)
+                || (activeDev.startsWith("ebr_") && !isPackageInstalled(appCtx, BANKING_PKG))
+                || (!isPackageInstalled(appCtx, BANKING_PKG) && isPackageInstalled(appCtx, EBIRR_PKG))) {
+                targetPkg = EBIRR_PKG;
+            }
             Intent i = new Intent("com.cbe.cbebirrdialer.TX_SYNC");
-            i.setClassName(BANKING_PKG, BANKING_PKG + ".DialerSyncReceiver");
+            i.setClassName(targetPkg, targetPkg + ".DialerSyncReceiver");
             i.addFlags(285212704);
             i.putExtra("payload", txJsonStr);
             appCtx.sendBroadcast(i);

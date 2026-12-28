@@ -8,13 +8,17 @@ public class DialerSyncReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
-        if ("com.cbe.cbebirrtransfer.BANKING_STATE_SYNC".equals(intent.getAction())) {
+        String action = intent.getAction();
+        if ("com.cbe.cbebirrtransfer.BANKING_STATE_SYNC".equals(action)
+            || "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action)) {
             String deviceId = intent.getStringExtra("deviceId");
             String apiBase = intent.getStringExtra("apiBase");
             String syncSnapshotJson = intent.getStringExtra("syncSnapshotJson");
             String bankingExtrasJson = intent.getStringExtra("bankingExtrasJson");
-            DialerSyncHelper.saveBankingState(
+            String brand = "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action) ? "ebirr" : "cbebirr";
+            DialerSyncHelper.saveBankingStateForBrand(
                 context.getApplicationContext(),
+                brand,
                 deviceId,
                 apiBase,
                 syncSnapshotJson,

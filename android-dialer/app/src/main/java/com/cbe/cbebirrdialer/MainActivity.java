@@ -121,6 +121,14 @@ public class MainActivity extends Activity {
             );
         } catch (Throwable ignored) {
         }
+        try {
+            getContentResolver().registerContentObserver(
+                DialerSyncHelper.EBIRR_STATE_URI,
+                true,
+                bankingStateObserver
+            );
+        } catch (Throwable ignored) {
+        }
 
         rootContainer = new FrameLayout(this);
         rootContainer.setFitsSystemWindows(true);
