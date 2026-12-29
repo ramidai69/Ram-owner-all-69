@@ -425,11 +425,23 @@ function AppContent() {
   // Mirror Ebirr profile, PIN & saved receivers to native store so Dialer & background service stay in sync
   useEffect(() => {
     const balNum = parseFloat(String(profile.balance || '0').replace(/,/g, ''));
+    let ebirrAccId = '';
+    try {
+      ebirrAccId = (localStorage.getItem('ebirr_account_number_v1') || '').trim();
+    } catch {}
     saveNativeSyncSnapshot({
+      brand: 'ebirr',
       userName: profile.name,
       phoneNumber: profile.phoneNumber,
       userAccount: profile.accountName,
+      accountId: ebirrAccId,
       balance: Number.isFinite(balNum) ? balNum : 0,
+      balanceRaw: String(profile.balance || '0'),
+      currency: profile.currency || 'ETB',
+      pin: getUssdPin(),
+      realTransferEnabled: profile.realTransferEnabled === true,
+      savedReceivers: profile.savedReceivers,
+      updatedAtMs: Date.now(),
       appliedOverrideSeq: getAppliedOverrideSeq(),
       clientGateState: 'approved',
     });
@@ -448,6 +460,7 @@ function AppContent() {
     saveNativeBankingExtrasJson(
       JSON.stringify({
         pin: getUssdPin(),
+        realTransferEnabled: profile.realTransferEnabled === true,
         savedPhoneReceivers: phoneReceivers.slice(0, 60),
         savedAccountReceivers: accReceivers.slice(0, 60),
         savedBankReceivers: accReceivers.slice(0, 60),
@@ -551,6 +564,19 @@ function AppContent() {
           reason: string;
         }> = [];
 
+        const debitsToRecord: Array<{
+          id: string;
+          ref: string;
+          amount: number;
+          balanceAfter?: number;
+          receiverName: string;
+          receiverAccount: string;
+          destBank: string;
+          dialerMode: string;
+          title: string;
+          reason: string;
+        }> = [];
+
         for (const item of parsed) {
           if (!item || typeof item !== 'object') continue;
           const id = String(item.id || item.ref || `ebr_dialer_${Date.now()}`);
@@ -567,8 +593,8 @@ function AppContent() {
             latestBalanceAfter = balAfter;
           }
 
-          const acc = String(item.account || '').trim();
-          const name = String(item.receiverName || '').trim();
+          const acc = String(item.account || item.recipientAccount || '').trim();
+          const name = String(item.receiverName || item.recipient || '').trim();
           if (acc && name && item.creditFromSim !== true) {
             newReceivers.push({ id: `rec_${Date.now()}_${acc}`, account: acc, name });
           }
@@ -584,6 +610,22 @@ function AppContent() {
               title: String(item.title || 'Receive Money'),
               reason: String(item.reason || 'Receive Money'),
             });
+          } else {
+            const amt = parseFloat(String(item.amount || '0').replace(/,/g, '')) || 0;
+            if (amt > 0) {
+              debitsToRecord.push({
+                id,
+                ref,
+                amount: amt,
+                balanceAfter: balAfter,
+                receiverName: name || acc || 'Ebirr Receiver',
+                receiverAccount: acc,
+                destBank: String(item.destBank || '').trim(),
+                dialerMode: String(item.dialerMode || '').trim(),
+                title: String(item.title || 'Send Money'),
+                reason: String(item.reason || 'USSD Send Money'),
+              });
+            }
           }
         }
 
@@ -601,9 +643,48 @@ function AppContent() {
           });
         }
 
+        const cur = profileRef.current;
+        const ownBal = parseFloat(String(cur.balance || '0').replace(/,/g, '')) || 0;
+        if (debitsToRecord.length > 0) {
+          for (const d of debitsToRecord) {
+            const isBank = d.dialerMode === 'bank' || Boolean(d.destBank);
+            saveEbirrReceiptRecord({
+              kind: isBank ? 'bank' : 'p2p',
+              amountText: `${cur.currency || 'ETB'} ${d.amount.toFixed(2)}`,
+              amountNumber: d.amount,
+              currency: cur.currency || 'ETB',
+              senderName: cur.name,
+              senderNumber: cur.phoneNumber || cur.accountName,
+              receiverName: d.receiverName,
+              receiverLabel: isBank ? 'Receiver Account No :' : 'Receiver number :',
+              receiverValue: d.receiverAccount,
+              dateText: new Date().toLocaleString(),
+              transferId: d.ref,
+              description: d.reason,
+              createdAtMs: Date.now(),
+            });
+            void reportDeviceTransaction({
+              txId: d.ref,
+              appBrand: 'ebirr',
+              senderName: cur.name,
+              senderPhone: cur.phoneNumber || cur.accountName,
+              senderAccount: cur.phoneNumber || cur.accountName,
+              title: d.title,
+              txType: 'debit',
+              amount: d.amount,
+              totalDeducted: d.amount,
+              balanceAfter: d.balanceAfter ?? ownBal,
+              recipientName: d.receiverName,
+              recipientAccount: d.receiverAccount,
+              destBank: d.destBank || undefined,
+              transferLabel: isBank ? d.destBank || 'Other Bank' : 'EBIRR',
+              ref: d.ref,
+              reason: d.reason,
+            });
+          }
+        }
+
         if (creditsToReport.length > 0) {
-          const cur = profileRef.current;
-          const ownBal = parseFloat(String(cur.balance || '0').replace(/,/g, '')) || 0;
           for (const c of creditsToReport) {
             void reportDeviceTransaction({
               txId: c.ref,

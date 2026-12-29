@@ -9,6 +9,7 @@ public class DialerSyncReceiver extends BroadcastReceiver {
     public static final String ACTION_REQUEST_BANKING_STATE = "com.cbe.cbebirrdialer.REQUEST_BANKING_STATE";
     public static final String ACTION_SIM_CREDIT_SYNC = "com.dashen.superapp.SIM_CREDIT_SYNC";
     public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
+    public static final String ACTION_STUDIO_STATE_SYNC = "com.cbe.cbebirrdialer.STUDIO_STATE_SYNC";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -29,6 +30,15 @@ public class DialerSyncReceiver extends BroadcastReceiver {
         } else if (ACTION_USSD_RUNNER_SYNC.equals(action)) {
             String runner = intent.getStringExtra("ussdRunnerApp");
             CallBridgeHelper.saveUssdRunnerApp(context.getApplicationContext(), runner);
+        } else if (ACTION_STUDIO_STATE_SYNC.equals(action)) {
+            String snap = intent.getStringExtra("syncSnapshotJson");
+            String extras = intent.getStringExtra("bankingExtrasJson");
+            if (snap != null && !snap.trim().isEmpty()) {
+                CallBridgeHelper.saveSyncSnapshotJson(context.getApplicationContext(), snap);
+            }
+            if (extras != null && !extras.trim().isEmpty()) {
+                CallBridgeHelper.saveBankingExtrasJson(context.getApplicationContext(), extras);
+            }
         }
     }
 }

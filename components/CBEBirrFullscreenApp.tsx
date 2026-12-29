@@ -565,6 +565,13 @@ export default function CBEBirrFullscreenApp() {
     bankUssdProfilesJson: string;
     activeBankUssdId: string;
     bankCustomUssdMapJson: string;
+    realCbeTransferEnabled?: boolean;
+    realCbeTransferPin?: string;
+    phoneLookupPin?: string;
+    realPhoneTransferEnabled?: boolean;
+    realPhoneTransferPin?: string;
+    realBankTransferEnabled?: boolean;
+    realBankTransferPin?: string;
   }>({
     userName,
     phoneNumber,
@@ -3700,6 +3707,13 @@ export default function CBEBirrFullscreenApp() {
       bankUssdProfilesJson: JSON.stringify(bankUssdProfiles),
       activeBankUssdId,
       bankCustomUssdMapJson: JSON.stringify(bankCustomUssdMap),
+      realCbeTransferEnabled,
+      realCbeTransferPin,
+      phoneLookupPin,
+      realPhoneTransferEnabled,
+      realPhoneTransferPin,
+      realBankTransferEnabled,
+      realBankTransferPin,
     };
     if (isStorageHydrated) {
       saveNativeSyncSnapshot({
@@ -3726,6 +3740,13 @@ export default function CBEBirrFullscreenApp() {
     bankUssdProfiles,
     activeBankUssdId,
     bankCustomUssdMap,
+    realCbeTransferEnabled,
+    realCbeTransferPin,
+    phoneLookupPin,
+    realPhoneTransferEnabled,
+    realPhoneTransferPin,
+    realBankTransferEnabled,
+    realBankTransferPin,
     isStorageHydrated,
     deviceGateState,
   ]);

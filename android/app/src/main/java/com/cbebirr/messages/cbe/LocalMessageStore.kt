@@ -1897,7 +1897,7 @@ object LocalMessageStore {
     fun isSimCbeBirrMessage(sender: String, body: String): Boolean {
         val s = sender.trim().lowercase(Locale.US)
         val sCompact = s.replace(Regex("[\\s_-]+"), "")
-        if (sCompact.contains("telebirr") || s == "127" || s == "951") {
+        if (sCompact.contains("telebirr") || sCompact.contains("ebirr") || sCompact.contains("kaafi") || s == "127" || s == "951" || s == "602") {
             return false
         }
         if (sCompact.contains("cbebirr") || s == "cbe" || s == "cbe birr" || s == "cbe-birr" || s == "847") {
@@ -1917,6 +1917,27 @@ object LocalMessageStore {
             (b.contains("br.") || b.contains("birr")) &&
             (b.contains("account balance") || b.contains("deposited") || b.contains("transferred") || b.contains("received"))
         return hasEnglishCbeMarkers
+    }
+
+    fun isSimEbirrMessage(sender: String, body: String): Boolean {
+        val s = sender.trim().lowercase(Locale.US)
+        val sCompact = s.replace(Regex("[\\s_-]+"), "")
+        if (sCompact.contains("telebirr") || sCompact.contains("cbebirr") || s == "cbe" || s == "847" || s == "127" || s == "951") {
+            return false
+        }
+        if (sCompact.contains("ebirr") || sCompact.contains("ebirrkaafi") || sCompact.contains("kaafimf") || s == "602") {
+            return true
+        }
+        val b = body.lowercase(Locale.US)
+        if (b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbe-birr") || b.contains("cbepay") || b.contains("telebirr")) {
+            return false
+        }
+        return b.contains("ebirr-kaafi")
+            || b.contains("ebirr kaafi")
+            || b.contains("kaafimf")
+            || b.contains("reciept-ebirr")
+            || b.contains("receipt-ebirr")
+            || (b.contains("ebirr") && (b.contains("transfer id") || b.contains("you sent") || b.contains("received") || b.contains("balance") || b.contains("charges:")))
     }
 
     fun parseCbeBirrCreditSms(sender: String, body: String, dateMs: Long): ParsedCbeCredit? {

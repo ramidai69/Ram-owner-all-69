@@ -69,6 +69,8 @@ export default function OfficialReceiptDocumentSvg({
   const customerLines = wrapReceiptLines(customerName, 25, 2);
   const creditLines = wrapReceiptLines(creditAccount, 29, 2);
   const receiverLines = receiverName ? wrapReceiptLines(receiverName, 29, 2) : [];
+  const creditWrapped = creditLines.length > 1;
+  const receiverY = creditWrapped ? 415 : 408;
   const wordsLines = wrapReceiptLines(totalAmountInWords, 66, 2);
 
   // Smooth vertical spacing if amount-in-words wraps onto 2 lines (placed cleanly below Total Paid Amount)
@@ -235,9 +237,9 @@ export default function OfficialReceiptDocumentSvg({
           </text>
         ))}
 
-        <text x="6.5" y="413">Receiver Name</text>
+        <text x="6.5" y={receiverY}>Receiver Name</text>
         {receiverLines.map((line, i) => (
-          <text key={`recv-${i}`} x="443.5" y={413 + i * 12.8} fontSize={line.length > 32 ? 9.9 : 11.1}>
+          <text key={`recv-${i}`} x="443.5" y={receiverY + i * 12.8} fontSize={line.length > 32 ? 9.9 : 11.1}>
             {line}
           </text>
         ))}

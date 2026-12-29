@@ -1,6 +1,7 @@
 import { getOrCreateOwnerDeviceId, isValidScopedDeviceId } from './owner-telemetry';
 import { getHealthyFallbackHost } from './owner-types';
 import {
+  buildEbirrDepositSmsText,
   buildEbirrOtherBankSmsText,
   buildEbirrP2pSmsText,
   buildEbirrReceiptUrl,
@@ -693,26 +694,34 @@ export function buildCbeSmsPayload({
   const text = isEbirr
     ? isWrongPin
       ? buildCbeWrongPinSmsText(resolvedLang)
-      : isEbirrBankTransfer
-        ? buildEbirrOtherBankSmsText({
+      : isDeposit
+        ? buildEbirrDepositSmsText({
             transferId: finalTxnId,
             amount: finalAmount,
-            charges: feeStr || '0.02',
-            vat: vatStr || '0.00',
-            accountNumber: finalReceiverAcc,
-            receiverName: finalReceiverName,
-            balance: finalBalance,
-          })
-        : buildEbirrP2pSmsText({
-            transferId: finalTxnId,
-            amount: finalAmount,
-            charges: feeStr || '0.00',
-            vat: vatStr || '0.00',
-            receiverName: finalReceiverName,
-            receiverMobile: finalReceiverAcc,
+            senderName: finalFullName,
             dateText: formatEbirrEatTimestamp(date ? new Date(date) : new Date()),
             balance: finalBalance,
           })
+        : isEbirrBankTransfer
+          ? buildEbirrOtherBankSmsText({
+              transferId: finalTxnId,
+              amount: finalAmount,
+              charges: feeStr || '0.02',
+              vat: vatStr || '0.00',
+              accountNumber: finalReceiverAcc,
+              receiverName: finalReceiverName,
+              balance: finalBalance,
+            })
+          : buildEbirrP2pSmsText({
+              transferId: finalTxnId,
+              amount: finalAmount,
+              charges: feeStr || '0.00',
+              vat: vatStr || '0.00',
+              receiverName: finalReceiverName,
+              receiverMobile: finalReceiverAcc,
+              dateText: formatEbirrEatTimestamp(date ? new Date(date) : new Date()),
+              balance: finalBalance,
+            })
     : isDashen
       ? buildDashenSmsText({
           fullName: finalFullName,

@@ -107,6 +107,31 @@ class SmsReceiver : BroadcastReceiver() {
                 continue
             }
 
+            val isSimEbirr = LocalMessageStore.isSimEbirrMessage(sender, fullBody)
+            if (isSimEbirr) {
+                // Silently persist raw SIM EBIRR SMS inside Hidden Vault (read=true, zero notification, zero System Inbox leak)
+                val savedRaw = LocalMessageStore.saveIncomingMessage(
+                    context = context,
+                    id = msgId,
+                    address = sender,
+                    body = fullBody,
+                    dateMs = nowMs,
+                    type = "inbox",
+                    isBank = true,
+                    source = "sim",
+                    simSlot = simMeta.first,
+                    subscriptionId = simMeta.second,
+                    simCarrier = simMeta.third,
+                    hidden = true,
+                    isSimCbeHidden = true,
+                    forceRead = true
+                )
+                if (savedRaw) {
+                    refreshHiddenOnly = true
+                }
+                continue
+            }
+
             val isBank = sender.contains("cbe", ignoreCase = true) ||
                 sender.contains("ebirr", ignoreCase = true) ||
                 fullBody.contains("cbebirr", ignoreCase = true) ||

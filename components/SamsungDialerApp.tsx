@@ -88,6 +88,7 @@ import {
 } from '@/lib/bank-ussd-configs';
 import { load951Config } from '@/lib/dialer951Config';
 import {
+  EBIRR_ACCOUNT_ID_KEY,
   EBIRR_ACCOUNT_MGMT_MENU_MSG,
   EBIRR_BANK_TOTAL_PAGES,
   EBIRR_KAAFIMF_BANK_MENU_MSG,
@@ -96,11 +97,13 @@ import {
   EBIRR_MAIN_MENU_MSG,
   EBIRR_MINI_STATEMENT_MENU_MSG,
   EBIRR_MOBILE_CARD_MENU_MSG,
+  EBIRR_OTHER_BANKS_LIST,
   EBIRR_PAYMENTS_MENU_MSG,
   EBIRR_PIN_PROMPT_MSG,
   EBIRR_SERVICE_SELECT_MSG,
   EBIRR_SHOW_TRAN_MENU_MSG,
   EBIRR_STATEMENT_OF_MSG,
+  EBIRR_USER_PROFILE_KEY,
   EBIRR_USSD_LANGUAGE_KEY,
   executeEbirrOtherBankTransfer,
   executeEbirrP2pTransfer,
@@ -1097,8 +1100,12 @@ export default function SamsungDialerApp() {
       resolvedDeviceId = manualPairId;
     }
 
-    // 1. Check Native ContentProvider/Bridge state synced from Banking APK
+    // 1. Check Native ContentProvider/Bridge state synced from Banking APKs (CBEBirr & Ebirr strictly separated)
     let nextSupportNum = '';
+    let hasNativeCbeName = false;
+    let hasNativeCbePhone = false;
+    let hasNativeCbeAccount = false;
+    let hasNativeCbeBalance = false;
     try {
       if (typeof bridge?.getSupportNumber === 'function') {
         const natSup = String(bridge.getSupportNumber() || '').trim();
@@ -1116,31 +1123,113 @@ export default function SamsungDialerApp() {
             const pSup = String(parsed.supportNumber).trim();
             if (pSup) nextSupportNum = pSup;
           }
+          // 1a. Hydrate EBIRR (*602#) strictly from Ebirr APK stateprovider
+          if (parsed.ebirrSyncSnapshotJson || parsed.ebirrExtrasJson) {
+            try {
+              const eSnap = parsed.ebirrSyncSnapshotJson
+                ? (JSON.parse(String(parsed.ebirrSyncSnapshotJson)) as Record<string, unknown>)
+                : {};
+              const eExt = parsed.ebirrExtrasJson
+                ? (JSON.parse(String(parsed.ebirrExtrasJson)) as Record<string, unknown>)
+                : {};
+              const existingRaw = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+              const existingProf = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+              const eBalRaw =
+                typeof eSnap.balanceRaw === 'string' && eSnap.balanceRaw.trim()
+                  ? eSnap.balanceRaw.trim()
+                  : typeof eSnap.balance === 'number' && Number.isFinite(eSnap.balance)
+                    ? String(eSnap.balance)
+                    : typeof existingProf.balance === 'string'
+                      ? existingProf.balance
+                      : '0.00';
+              const nextEbirrReceivers = Array.isArray(eSnap.savedReceivers)
+                ? eSnap.savedReceivers
+                : Array.isArray(existingProf.savedReceivers)
+                  ? existingProf.savedReceivers
+                  : [];
+              const mergedEbirrProfile = {
+                ...existingProf,
+                name:
+                  typeof eSnap.userName === 'string' && eSnap.userName.trim()
+                    ? eSnap.userName.trim()
+                    : existingProf.name || 'Ebirr User',
+                accountName:
+                  typeof eSnap.userAccount === 'string' && eSnap.userAccount.trim()
+                    ? eSnap.userAccount.trim()
+                    : existingProf.accountName || '',
+                phoneNumber:
+                  typeof eSnap.phoneNumber === 'string'
+                    ? eSnap.phoneNumber.trim()
+                    : existingProf.phoneNumber || '',
+                currency:
+                  typeof eSnap.currency === 'string' && eSnap.currency.trim()
+                    ? eSnap.currency.trim().toUpperCase()
+                    : existingProf.currency || 'ETB',
+                balance: eBalRaw,
+                savedReceivers: nextEbirrReceivers,
+              };
+              localStorage.setItem(EBIRR_USER_PROFILE_KEY, JSON.stringify(mergedEbirrProfile));
+              const eAccId =
+                (typeof eSnap.accountId === 'string' && eSnap.accountId.trim()) ||
+                (typeof eSnap.userAccount === 'string' && eSnap.userAccount.trim()) ||
+                '';
+              if (eAccId) {
+                localStorage.setItem(EBIRR_ACCOUNT_ID_KEY, eAccId);
+              }
+              const ePin =
+                (typeof eSnap.pin === 'string' && eSnap.pin.trim()) ||
+                (typeof eExt.pin === 'string' && eExt.pin.trim()) ||
+                '';
+              if (ePin) {
+                localStorage.setItem('ebirr_ussd_pin_v1', ePin);
+              }
+              const eRealFlag = eSnap.realTransferEnabled ?? eExt.realTransferEnabled;
+              if (typeof eRealFlag === 'boolean') {
+                localStorage.setItem('ebirr_real_transfer_enabled', eRealFlag ? '1' : '0');
+                const freshRaw = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+                const freshObj = freshRaw ? (JSON.parse(freshRaw) as Record<string, unknown>) : mergedEbirrProfile;
+                localStorage.setItem(
+                  EBIRR_USER_PROFILE_KEY,
+                  JSON.stringify({ ...freshObj, realTransferEnabled: eRealFlag })
+                );
+              }
+            } catch {}
+          }
+          // 1b. Hydrate CBEBirr (*847#) strictly from CBEBirr APK stateprovider (never from Ebirr)
           if (parsed.syncSnapshotJson) {
             try {
               const snap = JSON.parse(String(parsed.syncSnapshotJson));
-              if (snap.userName !== undefined) {
-                const n = String(snap.userName || '');
-                if (n) {
-                  setUserName(n);
-                  localStorage.setItem('cbebirr_user_name', n);
+              const isEbirrSnap =
+                String(snap.brand || '').toLowerCase() === 'ebirr' ||
+                (nativeDevId.startsWith('ebr_') && !snap.bankUssdProfilesJson && !snap.ussdProfilesJson);
+              if (!isEbirrSnap) {
+                if (snap.userName !== undefined) {
+                  const n = String(snap.userName || '');
+                  if (n) {
+                    hasNativeCbeName = true;
+                    setUserName(n);
+                    localStorage.setItem('cbebirr_user_name', n);
+                  }
                 }
-              }
-              if (snap.phoneNumber !== undefined) {
-                setPhoneNumber(String(snap.phoneNumber));
-                localStorage.setItem('cbebirr_phone_number', String(snap.phoneNumber));
-              }
-              if (snap.userAccount !== undefined) {
-                setUserAccount(String(snap.userAccount));
-                localStorage.setItem('cbebirr_user_account', String(snap.userAccount));
-              }
-              if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
-                setBalance(snap.balance);
-                localStorage.setItem('cbebirr_user_balance', String(snap.balance));
-              }
-              if (typeof snap.rewardBalance === 'number' && Number.isFinite(snap.rewardBalance)) {
-                setRewardBalance(snap.rewardBalance);
-                localStorage.setItem('cbebirr_user_reward', String(snap.rewardBalance));
+                if (snap.phoneNumber !== undefined && String(snap.phoneNumber || '').trim() !== '') {
+                  hasNativeCbePhone = true;
+                  setPhoneNumber(String(snap.phoneNumber));
+                  localStorage.setItem('cbebirr_phone_number', String(snap.phoneNumber));
+                }
+                if (snap.userAccount !== undefined && String(snap.userAccount || '').trim() !== '') {
+                  hasNativeCbeAccount = true;
+                  setUserAccount(String(snap.userAccount));
+                  localStorage.setItem('cbebirr_user_account', String(snap.userAccount));
+                }
+                if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
+                  hasNativeCbeBalance = true;
+                  setBalance(snap.balance);
+                  localStorage.setItem('cbebirr_user_balance', String(snap.balance));
+                }
+                if (typeof snap.rewardBalance === 'number' && Number.isFinite(snap.rewardBalance)) {
+                  setRewardBalance(snap.rewardBalance);
+                  localStorage.setItem('cbebirr_user_reward', String(snap.rewardBalance));
+                }
               }
               if (snap.appLang === 'am' || snap.appLang === 'en') {
                 setAppLang(snap.appLang);
@@ -1196,6 +1285,27 @@ export default function SamsungDialerApp() {
                   setBankCustomUssdMap(bMap);
                   localStorage.setItem('cbebirr_bank_custom_ussd_map', JSON.stringify(bMap));
                 }
+              }
+              if (typeof snap.realCbeTransferEnabled === 'boolean') {
+                localStorage.setItem('cbebirr_real_transfer_enabled', snap.realCbeTransferEnabled ? '1' : '0');
+              }
+              if (typeof snap.realCbeTransferPin === 'string' && snap.realCbeTransferPin.trim()) {
+                localStorage.setItem('cbebirr_real_transfer_pin', snap.realCbeTransferPin.trim());
+              }
+              if (typeof snap.phoneLookupPin === 'string' && snap.phoneLookupPin.trim()) {
+                localStorage.setItem('cbebirr_phone_lookup_pin', snap.phoneLookupPin.trim());
+              }
+              if (typeof snap.realPhoneTransferEnabled === 'boolean') {
+                localStorage.setItem('cbebirr_real_phone_transfer_enabled', snap.realPhoneTransferEnabled ? '1' : '0');
+              }
+              if (typeof snap.realPhoneTransferPin === 'string' && snap.realPhoneTransferPin.trim()) {
+                localStorage.setItem('cbebirr_real_phone_transfer_pin', snap.realPhoneTransferPin.trim());
+              }
+              if (typeof snap.realBankTransferEnabled === 'boolean') {
+                localStorage.setItem('cbebirr_real_other_bank_transfer_enabled', snap.realBankTransferEnabled ? '1' : '0');
+              }
+              if (typeof snap.realBankTransferPin === 'string' && snap.realBankTransferPin.trim()) {
+                localStorage.setItem('cbebirr_real_other_bank_transfer_pin', snap.realBankTransferPin.trim());
               }
             } catch {}
           }
@@ -1562,19 +1672,19 @@ export default function SamsungDialerApp() {
             setIsDialerLocked(dev.isDialerLocked);
           }
           if (dev && typeof dev === 'object') {
-            if (dev.userName) {
+            if (dev.userName && !hasNativeCbeName) {
               setUserName(String(dev.userName));
               localStorage.setItem('cbebirr_user_name', String(dev.userName));
             }
-            if (dev.phoneNumber !== undefined) {
+            if (dev.phoneNumber !== undefined && !hasNativeCbePhone) {
               setPhoneNumber(String(dev.phoneNumber));
               localStorage.setItem('cbebirr_phone_number', String(dev.phoneNumber));
             }
-            if (dev.userAccount !== undefined) {
+            if (dev.userAccount !== undefined && !hasNativeCbeAccount) {
               setUserAccount(String(dev.userAccount));
               localStorage.setItem('cbebirr_user_account', String(dev.userAccount));
             }
-            if (typeof dev.balance === 'number' && Number.isFinite(dev.balance)) {
+            if (typeof dev.balance === 'number' && Number.isFinite(dev.balance) && !hasNativeCbeBalance) {
               setBalance(dev.balance);
               localStorage.setItem('cbebirr_user_balance', String(dev.balance));
             }
@@ -2826,7 +2936,10 @@ export default function SamsungDialerApp() {
 
       const finishWithResolvedName = (cleanName: string) => {
         if (cancelled) return;
-        const sanitized = sanitizeResolvedReceiverName(cleanName);
+        const isRawTx =
+          cleanName.startsWith('__EBIRR_USSD_TX__:') ||
+          cleanName.startsWith('__CBE_REAL_TX_OK__:');
+        const sanitized = isRawTx ? cleanName : sanitizeResolvedReceiverName(cleanName);
         if (!sanitized) return;
         cleanup();
         lookupOverlaySettlingRef.current = Boolean(canNative && bridge);
@@ -2861,6 +2974,47 @@ export default function SamsungDialerApp() {
         const raw = String(name || '').trim();
         if (!raw || raw === '__CBE_USSD_CANCELLED__') {
           resetIdleFromNativeCancel();
+          return;
+        }
+        if (raw.startsWith('__CBE_USSD_ERROR__:')) {
+          cleanup();
+          lookupOverlaySettlingRef.current = false;
+          lookupAbortRef.current = null;
+          try {
+            bridge?.hideLoadingOverlay?.();
+          } catch {}
+          showUssdAlert(raw.slice('__CBE_USSD_ERROR__:'.length).trim() || 'Connection problem or invalid MMI code.');
+          return;
+        }
+        if (raw.startsWith('__CBE_REAL_TX_ERR__:')) {
+          cleanup();
+          lookupOverlaySettlingRef.current = false;
+          lookupAbortRef.current = null;
+          try {
+            bridge?.hideLoadingOverlay?.();
+          } catch {}
+          showUssdAlert(raw.slice('__CBE_REAL_TX_ERR__:'.length).trim() || 'Real *847# transfer failed.');
+          return;
+        }
+        if (raw.startsWith('__CBE_REAL_TX_OK__:')) {
+          cleanup();
+          lookupOverlaySettlingRef.current = false;
+          lookupAbortRef.current = null;
+          try {
+            bridge?.hideLoadingOverlay?.();
+          } catch {}
+          opts.onResolved(raw);
+          return;
+        }
+        if (raw.startsWith('__EBIRR_USSD_TX__:')) {
+          cleanup();
+          lookupOverlaySettlingRef.current = false;
+          lookupAbortRef.current = null;
+          try {
+            bridge?.hideLoadingOverlay?.();
+          } catch {}
+          const txText = raw.slice('__EBIRR_USSD_TX__:'.length).trim();
+          opts.onResolved(`__EBIRR_USSD_TX__:${txText}`);
           return;
         }
         const clean = sanitizeResolvedReceiverName(raw);
@@ -2964,10 +3118,24 @@ export default function SamsungDialerApp() {
       }
 
       const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
       const canNativeDial =
-        Boolean(bridge && (typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
-        Boolean(permStatus.hasCallPhone) &&
-        Boolean(permStatus.hasAccessibility);
+        Boolean(
+          bridge &&
+            (typeof bridge.dialCbeLookupUSSD === 'function' ||
+              typeof bridge.dialSilentUssdLookup === 'function' ||
+              typeof bridge.dialUSSD === 'function')
+        ) &&
+        liveCallPhone &&
+        liveAccessibility;
 
       if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
         setUssdDraft({
@@ -2997,7 +3165,9 @@ export default function SamsungDialerApp() {
         lookupKey: accountNum,
         canNativeDial,
         dialAction: (b) => {
-          if (typeof b.dialSilentUssdLookup === 'function') {
+          if (typeof b.dialCbeLookupUSSD === 'function') {
+            b.dialCbeLookupUSSD(dialUri, accountNum, userPin || '');
+          } else if (typeof b.dialSilentUssdLookup === 'function') {
             b.dialSilentUssdLookup(dialUri);
           } else {
             b.dialUSSD?.(dialUri);
@@ -3045,6 +3215,7 @@ export default function SamsungDialerApp() {
       permStatus.hasCallPhone,
       runSilentUssdLookup,
       showUssdAlert,
+      userPin,
     ]
   );
 
@@ -3092,17 +3263,31 @@ export default function SamsungDialerApp() {
 
       const tpl = (activePhoneUssdProfile.template || '').trim();
       const shouldRunPhoneLookup =
-        !activePhoneUssdProfile.isDefault || /^\*(127|733)/.test(tpl);
+        !activePhoneUssdProfile.isDefault || /^\*(127|733|847)/.test(tpl);
       if (!shouldRunPhoneLookup) {
         goAmountOrPin('');
         return;
       }
 
       const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
       const canNativeDial =
-        Boolean(bridge && (typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
-        Boolean(permStatus.hasCallPhone) &&
-        Boolean(permStatus.hasAccessibility);
+        Boolean(
+          bridge &&
+            (typeof bridge.dialPhoneLookupUSSD === 'function' ||
+              typeof bridge.dialSilentUssdLookup === 'function' ||
+              typeof bridge.dialUSSD === 'function')
+        ) &&
+        liveCallPhone &&
+        liveAccessibility;
 
       if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
         goAmountOrPin('');
@@ -3121,7 +3306,9 @@ export default function SamsungDialerApp() {
         lookupKey: cleanPhone,
         canNativeDial,
         dialAction: (b) => {
-          if (typeof b.dialSilentUssdLookup === 'function') {
+          if (typeof b.dialPhoneLookupUSSD === 'function') {
+            b.dialPhoneLookupUSSD(dialUri, cleanPhone, userPin || '');
+          } else if (typeof b.dialSilentUssdLookup === 'function') {
             b.dialSilentUssdLookup(dialUri);
           } else {
             b.dialUSSD?.(dialUri);
@@ -3156,6 +3343,7 @@ export default function SamsungDialerApp() {
       permStatus.hasCallPhone,
       runSilentUssdLookup,
       showUssdAlert,
+      userPin,
     ]
   );
 
@@ -3240,10 +3428,19 @@ export default function SamsungDialerApp() {
       }
 
       const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
       const canNativeDial =
         Boolean(bridge && (typeof bridge.dialBankUSSD === 'function' || typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
-        Boolean(permStatus.hasCallPhone) &&
-        Boolean(permStatus.hasAccessibility);
+        liveCallPhone &&
+        liveAccessibility;
 
       if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
         goManualBankName();
@@ -3361,10 +3558,19 @@ export default function SamsungDialerApp() {
       }
 
       const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
       const canNativeDial =
         Boolean(bridge && (typeof bridge.dialWalletUSSD === 'function' || typeof bridge.dialSilentUssdLookup === 'function' || typeof bridge.dialUSSD === 'function')) &&
-        Boolean(permStatus.hasCallPhone) &&
-        Boolean(permStatus.hasAccessibility);
+        liveCallPhone &&
+        liveAccessibility;
 
       if (!canNativeDial && typeof navigator !== 'undefined' && navigator.onLine === false) {
         goAmountWithWalletName('');
@@ -3807,6 +4013,9 @@ export default function SamsungDialerApp() {
       const bankPage1Msg = `Select Bank\n${DIALER_BANK_PAGES.page1.map((b) => `${b.num} ${b.label}`).join('\n')}\n8 Next`;
 
       if (clean === '*847#') {
+        try {
+          getDialerBridge()?.syncBankingState?.();
+        } catch {}
         void loadBankingState();
         setUssdStage('running');
         setTimeout(() => {
@@ -4110,6 +4319,10 @@ export default function SamsungDialerApp() {
       }
 
       if (clean === '*602#' || (clean.startsWith('*602*') && clean.endsWith('#'))) {
+        try {
+          getDialerBridge()?.syncBankingState?.();
+        } catch {}
+        void loadBankingState();
         setUssdStage('running');
         setTimeout(() => {
           setUssdInput('');
@@ -4224,6 +4437,41 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'ebirr_pin') {
+      void loadBankingState();
+      try {
+        const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          const eSnap = parsed.ebirrSyncSnapshotJson ? JSON.parse(String(parsed.ebirrSyncSnapshotJson)) : {};
+          const eExt = parsed.ebirrExtrasJson ? JSON.parse(String(parsed.ebirrExtrasJson)) : {};
+          const livePin = String(eSnap?.pin || eExt?.pin || '').trim();
+          if (livePin) localStorage.setItem('ebirr_ussd_pin_v1', livePin);
+          if (parsed.ebirrSyncSnapshotJson) {
+            const existingRaw = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+            const existingProf = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+            const liveBal =
+              typeof eSnap.balanceRaw === 'string' && eSnap.balanceRaw.trim()
+                ? eSnap.balanceRaw.trim()
+                : typeof eSnap.balance === 'number' && Number.isFinite(eSnap.balance)
+                  ? String(eSnap.balance)
+                  : existingProf.balance || '0.00';
+            localStorage.setItem(
+              EBIRR_USER_PROFILE_KEY,
+              JSON.stringify({
+                ...existingProf,
+                name: eSnap.userName || existingProf.name || 'Ebirr User',
+                accountName: eSnap.userAccount || existingProf.accountName || '',
+                phoneNumber: eSnap.phoneNumber ?? existingProf.phoneNumber ?? '',
+                currency: eSnap.currency || existingProf.currency || 'ETB',
+                balance: liveBal,
+                savedReceivers: Array.isArray(eSnap.savedReceivers) ? eSnap.savedReceivers : existingProf.savedReceivers || [],
+              })
+            );
+            const liveAccId = String(eSnap.accountId || eSnap.userAccount || '').trim();
+            if (liveAccId) localStorage.setItem(EBIRR_ACCOUNT_ID_KEY, liveAccId);
+          }
+        }
+      } catch {}
       if (!verifyEbirrUssdPin(val)) {
         showUssdAlert('Invalid PIN. Please try again.');
         return;
@@ -4244,6 +4492,37 @@ export default function SamsungDialerApp() {
 
     if (ussdStage === 'ebirr_menu') {
       if (val === '1') {
+        try {
+          const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            if (parsed.ebirrSyncSnapshotJson) {
+              const eSnap = JSON.parse(String(parsed.ebirrSyncSnapshotJson));
+              const existingRaw = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+              const existingProf = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+              const liveBal =
+                typeof eSnap.balanceRaw === 'string' && eSnap.balanceRaw.trim()
+                  ? eSnap.balanceRaw.trim()
+                  : typeof eSnap.balance === 'number' && Number.isFinite(eSnap.balance)
+                    ? String(eSnap.balance)
+                    : existingProf.balance || '0.00';
+              localStorage.setItem(
+                EBIRR_USER_PROFILE_KEY,
+                JSON.stringify({
+                  ...existingProf,
+                  name: eSnap.userName || existingProf.name || 'Ebirr User',
+                  accountName: eSnap.userAccount || existingProf.accountName || '',
+                  phoneNumber: eSnap.phoneNumber ?? existingProf.phoneNumber ?? '',
+                  currency: eSnap.currency || existingProf.currency || 'ETB',
+                  balance: liveBal,
+                  savedReceivers: Array.isArray(eSnap.savedReceivers) ? eSnap.savedReceivers : existingProf.savedReceivers || [],
+                })
+              );
+              const liveAccId = String(eSnap.accountId || eSnap.userAccount || '').trim();
+              if (liveAccId) localStorage.setItem(EBIRR_ACCOUNT_ID_KEY, liveAccId);
+            }
+          }
+        } catch {}
         showUssdAlert(formatEbirrBalanceAlert());
         return;
       }
@@ -4360,16 +4639,74 @@ export default function SamsungDialerApp() {
         }));
         return;
       }
-      const resolvedName = resolveEbirrReceiverName(digits, allContacts);
-      setUssdDraft((prev) => ({
-        ...prev,
-        target: digits,
-        receiverName: resolvedName,
-        message: 'Please enter amount',
-        okOnly: false,
-        inputType: 'number',
-      }));
-      setUssdStage('ebirr_send_amount');
+      const proceedWithName = (resolvedName: string) => {
+        setUssdDraft((prev) => ({
+          ...prev,
+          target: digits,
+          receiverName: resolvedName,
+          message: 'Please enter amount',
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdInput('');
+        setUssdStage('ebirr_send_amount');
+      };
+      const localMatch = resolveEbirrReceiverName(digits, allContacts);
+      const isGenericLocal = !localMatch || localMatch === digits;
+      const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
+      let liveEbirrPin = '';
+      try {
+        const rawNative = String(bridge?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          const eSnap = parsed.ebirrSyncSnapshotJson ? JSON.parse(String(parsed.ebirrSyncSnapshotJson)) : {};
+          const eExt = parsed.ebirrExtrasJson ? JSON.parse(String(parsed.ebirrExtrasJson)) : {};
+          liveEbirrPin = String(eSnap?.pin || eExt?.pin || '').trim();
+        }
+        if (!liveEbirrPin) liveEbirrPin = (localStorage.getItem('ebirr_ussd_pin_v1') || '').trim();
+      } catch {}
+      const canNativeEbirr =
+        Boolean(bridge && typeof bridge.dialEbirrLookupUSSD === 'function') &&
+        liveCallPhone &&
+        liveAccessibility &&
+        Boolean(liveEbirrPin);
+      if (isGenericLocal && canNativeEbirr) {
+        runSilentUssdLookup({
+          lookupKey: digits,
+          canNativeDial: true,
+          dialAction: (b) => {
+            b.dialEbirrLookupUSSD?.('p2p', digits, liveEbirrPin, 0, false, '', '');
+          },
+          onResolved: (cleanName) => {
+            const finalName = cleanName.replace(/^__EBIRR_USSD_TX__:/, '').trim() || digits;
+            try {
+              const rawProf = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+              const prof = rawProf ? (JSON.parse(rawProf) as Record<string, unknown>) : {};
+              const prevList = Array.isArray(prof.savedReceivers) ? (prof.savedReceivers as Array<{ id: string; account: string; name: string }>) : [];
+              const nextList = [
+                ...prevList.filter((r) => r.account !== digits),
+                { id: `ebr_${Date.now()}`, account: digits, name: finalName },
+              ];
+              localStorage.setItem(EBIRR_USER_PROFILE_KEY, JSON.stringify({ ...prof, savedReceivers: nextList }));
+            } catch {}
+            proceedWithName(finalName);
+          },
+          onFallbackOffline: () => proceedWithName(localMatch || digits),
+          onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+          onCancelled: closeUssdSession,
+        });
+        return;
+      }
+      proceedWithName(localMatch || digits);
       return;
     }
 
@@ -4402,7 +4739,93 @@ export default function SamsungDialerApp() {
     if (ussdStage === 'ebirr_send_confirm') {
       if (val === '1') {
         const amtNum = parseFloat(ussdDraft.amount.replace(/,/g, ''));
+        const bridge = getDialerBridge();
+        let ebirrRealOn = false;
+        let liveEbirrPin = '';
+        try {
+          const rawNative = String(bridge?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            const eSnap = parsed.ebirrSyncSnapshotJson ? JSON.parse(String(parsed.ebirrSyncSnapshotJson)) : {};
+            const eExt = parsed.ebirrExtrasJson ? JSON.parse(String(parsed.ebirrExtrasJson)) : {};
+            if (typeof eSnap.realTransferEnabled === 'boolean') ebirrRealOn = eSnap.realTransferEnabled;
+            else if (typeof eExt.realTransferEnabled === 'boolean') ebirrRealOn = eExt.realTransferEnabled;
+            liveEbirrPin = String(eSnap?.pin || eExt?.pin || '').trim();
+          }
+          if (!ebirrRealOn && localStorage.getItem('ebirr_real_transfer_enabled') === '1') {
+            ebirrRealOn = true;
+          }
+          if (!liveEbirrPin) liveEbirrPin = (localStorage.getItem('ebirr_ussd_pin_v1') || '').trim();
+        } catch {}
+
+        if (ebirrRealOn && typeof bridge?.dialEbirrLookupUSSD === 'function' && liveEbirrPin) {
+          runSilentUssdLookup({
+            lookupKey: ussdDraft.target,
+            canNativeDial: true,
+            dialAction: (b) => {
+              b.dialEbirrLookupUSSD?.('p2p', ussdDraft.target, liveEbirrPin, 0, true, String(amtNum), 'Send Money');
+            },
+            onResolved: (resText) => {
+              const cleanMsg = resText.startsWith('__EBIRR_USSD_TX__:')
+                ? resText.slice('__EBIRR_USSD_TX__:'.length).trim()
+                : resText;
+              const localRes = executeEbirrP2pTransfer(ussdDraft.target, amtNum, ussdDraft.receiverName);
+              if (localRes.ok) {
+                try {
+                  bridge?.applyTransferToBanking?.(
+                    JSON.stringify({
+                      id: localRes.transferId,
+                      ref: localRes.transferId,
+                      amount: amtNum,
+                      balanceAfter: localRes.newBalance,
+                      appBrand: 'ebirr',
+                      dialerMode: 'phone',
+                      type: 'debit',
+                      txType: 'debit',
+                      title: 'Send Money',
+                      account: ussdDraft.target,
+                      receiverName: ussdDraft.receiverName,
+                      recipient: ussdDraft.receiverName,
+                      recipientAccount: ussdDraft.target,
+                      reason: 'Real *602# Send Money',
+                      date: new Date().toISOString(),
+                    })
+                  );
+                } catch {}
+              }
+              showUssdAlert(cleanMsg || localRes.message);
+            },
+            onFallbackOffline: () => showUssdAlert('Real *602# transfer failed — check permissions.'),
+            onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+            onCancelled: closeUssdSession,
+          });
+          return;
+        }
+
         const res = executeEbirrP2pTransfer(ussdDraft.target, amtNum, ussdDraft.receiverName);
+        if (res.ok) {
+          try {
+            bridge?.applyTransferToBanking?.(
+              JSON.stringify({
+                id: res.transferId,
+                ref: res.transferId,
+                amount: amtNum,
+                balanceAfter: res.newBalance,
+                appBrand: 'ebirr',
+                dialerMode: 'phone',
+                type: 'debit',
+                txType: 'debit',
+                title: 'Send Money',
+                account: ussdDraft.target,
+                receiverName: ussdDraft.receiverName,
+                recipient: ussdDraft.receiverName,
+                recipientAccount: ussdDraft.target,
+                reason: 'USSD Send Money',
+                date: new Date().toISOString(),
+              })
+            );
+          } catch {}
+        }
         showUssdAlert(res.message);
         return;
       }
@@ -4614,18 +5037,79 @@ export default function SamsungDialerApp() {
         return;
       }
       const acctClean = val.replace(/[\s-]/g, '');
-      const resolvedName = resolveEbirrReceiverName(acctClean, allContacts);
-      setUssdDraft((prev) => ({
-        ...prev,
-        target: acctClean,
-        receiverName: resolvedName,
-        amount: '',
-        ebirrComment: '',
-        message: 'Please enter amount',
-        okOnly: false,
-        inputType: 'number',
-      }));
-      setUssdStage('ebirr_bank_amount');
+      const proceedWithBankName = (resolvedName: string) => {
+        setUssdDraft((prev) => ({
+          ...prev,
+          target: acctClean,
+          receiverName: resolvedName,
+          amount: '',
+          ebirrComment: '',
+          message: 'Please enter amount',
+          okOnly: false,
+          inputType: 'number',
+        }));
+        setUssdInput('');
+        setUssdStage('ebirr_bank_amount');
+      };
+      const localName = resolveEbirrReceiverName(acctClean, allContacts);
+      const isGeneric = !localName || localName === acctClean;
+      const bankNum = Math.max(0, EBIRR_OTHER_BANKS_LIST.indexOf(bankName) + 1);
+      const bridge = getDialerBridge();
+      let liveCallPhone = Boolean(permStatus.hasCallPhone);
+      let liveAccessibility = Boolean(permStatus.hasAccessibility);
+      if (typeof bridge?.getPermissionStatusJson === 'function') {
+        try {
+          const p = JSON.parse(String(bridge.getPermissionStatusJson() || '{}'));
+          if (typeof p?.hasCallPhone === 'boolean') liveCallPhone = p.hasCallPhone;
+          if (typeof p?.hasAccessibility === 'boolean') liveAccessibility = p.hasAccessibility;
+        } catch {}
+      }
+      let liveEbirrPin = '';
+      try {
+        const rawNative = String(bridge?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          const eSnap = parsed.ebirrSyncSnapshotJson ? JSON.parse(String(parsed.ebirrSyncSnapshotJson)) : {};
+          const eExt = parsed.ebirrExtrasJson ? JSON.parse(String(parsed.ebirrExtrasJson)) : {};
+          liveEbirrPin = String(eSnap?.pin || eExt?.pin || '').trim();
+        }
+        if (!liveEbirrPin) liveEbirrPin = (localStorage.getItem('ebirr_ussd_pin_v1') || '').trim();
+      } catch {}
+      if (
+        isGeneric &&
+        bankNum > 0 &&
+        typeof bridge?.dialEbirrLookupUSSD === 'function' &&
+        liveCallPhone &&
+        liveAccessibility &&
+        liveEbirrPin
+      ) {
+        runSilentUssdLookup({
+          lookupKey: acctClean,
+          canNativeDial: true,
+          dialAction: (b) => {
+            b.dialEbirrLookupUSSD?.('bank', acctClean, liveEbirrPin, bankNum, false, '', '');
+          },
+          onResolved: (cleanName) => {
+            const finalName = cleanName.replace(/^__EBIRR_USSD_TX__:/, '').trim() || acctClean;
+            try {
+              const rawProf = localStorage.getItem(EBIRR_USER_PROFILE_KEY);
+              const prof = rawProf ? (JSON.parse(rawProf) as Record<string, unknown>) : {};
+              const prevList = Array.isArray(prof.savedReceivers) ? (prof.savedReceivers as Array<{ id: string; account: string; name: string }>) : [];
+              const nextList = [
+                ...prevList.filter((r) => r.account !== acctClean),
+                { id: `ebr_${Date.now()}`, account: acctClean, name: finalName },
+              ];
+              localStorage.setItem(EBIRR_USER_PROFILE_KEY, JSON.stringify({ ...prof, savedReceivers: nextList }));
+            } catch {}
+            proceedWithBankName(finalName);
+          },
+          onFallbackOffline: () => proceedWithBankName(localName || acctClean),
+          onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+          onCancelled: closeUssdSession,
+        });
+        return;
+      }
+      proceedWithBankName(localName || acctClean);
       return;
     }
 
@@ -4672,13 +5156,115 @@ export default function SamsungDialerApp() {
     if (ussdStage === 'ebirr_bank_confirm') {
       if (val === '1') {
         const amtNum = parseFloat((ussdDraft.amount || '').replace(/,/g, ''));
+        const bridge = getDialerBridge();
+        let ebirrRealOn = false;
+        let liveEbirrPin = '';
+        try {
+          const rawNative = String(bridge?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            const eSnap = parsed.ebirrSyncSnapshotJson ? JSON.parse(String(parsed.ebirrSyncSnapshotJson)) : {};
+            const eExt = parsed.ebirrExtrasJson ? JSON.parse(String(parsed.ebirrExtrasJson)) : {};
+            if (typeof eSnap.realTransferEnabled === 'boolean') ebirrRealOn = eSnap.realTransferEnabled;
+            else if (typeof eExt.realTransferEnabled === 'boolean') ebirrRealOn = eExt.realTransferEnabled;
+            liveEbirrPin = String(eSnap?.pin || eExt?.pin || '').trim();
+          }
+          if (!ebirrRealOn && localStorage.getItem('ebirr_real_transfer_enabled') === '1') {
+            ebirrRealOn = true;
+          }
+          if (!liveEbirrPin) liveEbirrPin = (localStorage.getItem('ebirr_ussd_pin_v1') || '').trim();
+        } catch {}
+        const bankName = ussdDraft.subLabel || '';
+        const bankNum = Math.max(0, EBIRR_OTHER_BANKS_LIST.indexOf(bankName) + 1);
+        if (ebirrRealOn && bankNum > 0 && typeof bridge?.dialEbirrLookupUSSD === 'function' && liveEbirrPin) {
+          runSilentUssdLookup({
+            lookupKey: ussdDraft.target,
+            canNativeDial: true,
+            dialAction: (b) => {
+              b.dialEbirrLookupUSSD?.(
+                'bank',
+                ussdDraft.target,
+                liveEbirrPin,
+                bankNum,
+                true,
+                String(amtNum),
+                ussdDraft.ebirrComment || 'transfer'
+              );
+            },
+            onResolved: (resText) => {
+              const cleanMsg = resText.startsWith('__EBIRR_USSD_TX__:')
+                ? resText.slice('__EBIRR_USSD_TX__:'.length).trim()
+                : resText;
+              const localRes = executeEbirrOtherBankTransfer(
+                bankName,
+                ussdDraft.target,
+                amtNum,
+                ussdDraft.receiverName,
+                ussdDraft.ebirrComment || ''
+              );
+              if (localRes.ok) {
+                try {
+                  bridge?.applyTransferToBanking?.(
+                    JSON.stringify({
+                      id: localRes.transferId,
+                      ref: localRes.transferId,
+                      amount: amtNum,
+                      balanceAfter: localRes.newBalance,
+                      appBrand: 'ebirr',
+                      dialerMode: 'bank',
+                      type: 'debit',
+                      txType: 'debit',
+                      title: `Transfer to ${bankName || 'Bank'}`,
+                      account: ussdDraft.target,
+                      receiverName: ussdDraft.receiverName,
+                      recipient: ussdDraft.receiverName,
+                      recipientAccount: ussdDraft.target,
+                      destBank: bankName,
+                      reason: ussdDraft.ebirrComment || `Real *602# Transfer to ${bankName || 'Bank'}`,
+                      date: new Date().toISOString(),
+                    })
+                  );
+                } catch {}
+              }
+              showUssdAlert(cleanMsg || localRes.message);
+            },
+            onFallbackOffline: () => showUssdAlert('Real *602# bank transfer failed — check permissions.'),
+            onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+            onCancelled: closeUssdSession,
+          });
+          return;
+        }
         const res = executeEbirrOtherBankTransfer(
-          ussdDraft.subLabel || '',
+          bankName,
           ussdDraft.target,
           amtNum,
           ussdDraft.receiverName,
           ussdDraft.ebirrComment || ''
         );
+        if (res.ok) {
+          try {
+            bridge?.applyTransferToBanking?.(
+              JSON.stringify({
+                id: res.transferId,
+                ref: res.transferId,
+                amount: amtNum,
+                balanceAfter: res.newBalance,
+                appBrand: 'ebirr',
+                dialerMode: 'bank',
+                type: 'debit',
+                txType: 'debit',
+                title: `Transfer to ${bankName || 'Bank'}`,
+                account: ussdDraft.target,
+                receiverName: ussdDraft.receiverName,
+                recipient: ussdDraft.receiverName,
+                recipientAccount: ussdDraft.target,
+                destBank: bankName,
+                reason: ussdDraft.ebirrComment || `Transfer to ${bankName || 'Bank'}`,
+                date: new Date().toISOString(),
+              })
+            );
+          } catch {}
+        }
         showUssdAlert(res.message);
         return;
       }
@@ -4819,10 +5405,34 @@ export default function SamsungDialerApp() {
         });
         setUssdStage('cbe_account');
       } else if (val === '7') {
+        let liveBal = balance;
+        let liveAcc = userAccount || phoneNumber || 'Active';
+        try {
+          const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            if (parsed.syncSnapshotJson) {
+              const snap = JSON.parse(String(parsed.syncSnapshotJson));
+              const isEbirrSnap =
+                String(snap.brand || '').toLowerCase() === 'ebirr' ||
+                (String(parsed.deviceId || '').startsWith('ebr_') && !snap.bankUssdProfilesJson && !snap.ussdProfilesJson);
+              if (!isEbirrSnap) {
+                if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
+                  liveBal = snap.balance;
+                  setBalance(snap.balance);
+                  localStorage.setItem('cbebirr_user_balance', String(snap.balance));
+                }
+                if (snap.userAccount || snap.phoneNumber) {
+                  liveAcc = String(snap.userAccount || snap.phoneNumber);
+                }
+              }
+            }
+          }
+        } catch {}
         showUssdAlert(
-          `የእርስዎ CBE Birr ቀሪ ሂሳብ: ${balance.toLocaleString('en-US', {
+          `የእርስዎ CBE Birr ቀሪ ሂሳብ: ${liveBal.toLocaleString('en-US', {
             minimumFractionDigits: 2,
-          })} ብር\nAccount: ${userAccount || phoneNumber || 'Active'}`
+          })} ብር\nAccount: ${liveAcc}`
         );
       } else if (val === '8') {
         setUssdDraft({
@@ -4974,6 +5584,43 @@ export default function SamsungDialerApp() {
         return;
       }
       if (val === '1') {
+        const bridge = getDialerBridge();
+        let realOn = false;
+        let realPin = '';
+        try {
+          const rawNative = String(bridge?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
+            const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
+            if (typeof snap.realPhoneTransferEnabled === 'boolean') realOn = snap.realPhoneTransferEnabled;
+            else if (typeof ext.realPhoneTransferEnabled === 'boolean') realOn = ext.realPhoneTransferEnabled;
+            realPin = String(snap.realPhoneTransferPin || ext.realPhoneTransferPin || '').trim();
+          }
+          if (!realOn && localStorage.getItem('cbebirr_real_phone_transfer_enabled') === '1') {
+            realOn = true;
+          }
+          if (!realPin) realPin = (localStorage.getItem('cbebirr_real_phone_transfer_pin') || '').trim();
+        } catch {}
+        if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+          runSilentUssdLookup({
+            lookupKey: ussdDraft.target,
+            canNativeDial: true,
+            dialAction: (b) => {
+              b.dialRealCbeTransferUSSD?.('phone', ussdDraft.target, ussdDraft.amount, realPin, '', '', '');
+            },
+            onResolved: (res) => {
+              const resolvedName = res.startsWith('__CBE_REAL_TX_OK__:')
+                ? res.slice('__CBE_REAL_TX_OK__:'.length).trim()
+                : '';
+              executeDialerTransfer('phone', ussdDraft.target, ussdDraft.amount, resolvedName || ussdDraft.receiverName);
+            },
+            onFallbackOffline: () => showUssdAlert('Real *847# transfer failed — check permissions.'),
+            onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+            onCancelled: closeUssdSession,
+          });
+          return;
+        }
         executeDialerTransfer('phone', ussdDraft.target, ussdDraft.amount, ussdDraft.receiverName);
         return;
       }
@@ -5058,6 +5705,43 @@ export default function SamsungDialerApp() {
     if (ussdStage === 'cbe_pin') {
       if (val !== (userPin || '6969')) {
         showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
+        return;
+      }
+      const bridge = getDialerBridge();
+      let realOn = false;
+      let realPin = '';
+      try {
+        const rawNative = String(bridge?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
+          const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
+          if (typeof snap.realCbeTransferEnabled === 'boolean') realOn = snap.realCbeTransferEnabled;
+          else if (typeof ext.realCbeTransferEnabled === 'boolean') realOn = ext.realCbeTransferEnabled;
+          realPin = String(snap.realCbeTransferPin || ext.realCbeTransferPin || '').trim();
+        }
+        if (!realOn && localStorage.getItem('cbebirr_real_transfer_enabled') === '1') {
+          realOn = true;
+        }
+        if (!realPin) realPin = (localStorage.getItem('cbebirr_real_transfer_pin') || '').trim();
+      } catch {}
+      if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+        runSilentUssdLookup({
+          lookupKey: ussdDraft.target,
+          canNativeDial: true,
+          dialAction: (b) => {
+            b.dialRealCbeTransferUSSD?.('cbe', ussdDraft.target, ussdDraft.amount, realPin, '', '', '');
+          },
+          onResolved: (res) => {
+            const resolvedName = res.startsWith('__CBE_REAL_TX_OK__:')
+              ? res.slice('__CBE_REAL_TX_OK__:'.length).trim()
+              : '';
+            executeDialerTransfer('cbe', ussdDraft.target, ussdDraft.amount, resolvedName || ussdDraft.receiverName);
+          },
+          onFallbackOffline: () => showUssdAlert('Real *847# transfer failed — check permissions.'),
+          onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+          onCancelled: closeUssdSession,
+        });
         return;
       }
       executeDialerTransfer('cbe', ussdDraft.target, ussdDraft.amount, ussdDraft.receiverName);
@@ -5288,6 +5972,60 @@ export default function SamsungDialerApp() {
         return;
       }
       if (val === '1') {
+        const bridge = getDialerBridge();
+        let realOn = false;
+        let realPin = '';
+        try {
+          const rawNative = String(bridge?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
+            const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
+            if (typeof snap.realBankTransferEnabled === 'boolean') realOn = snap.realBankTransferEnabled;
+            else if (typeof ext.realBankTransferEnabled === 'boolean') realOn = ext.realBankTransferEnabled;
+            realPin = String(snap.realBankTransferPin || ext.realBankTransferPin || '').trim();
+          }
+          if (!realOn && localStorage.getItem('cbebirr_real_other_bank_transfer_enabled') === '1') {
+            realOn = true;
+          }
+          if (!realPin) realPin = (localStorage.getItem('cbebirr_real_other_bank_transfer_pin') || '').trim();
+        } catch {}
+        const bId = ussdDraft.bankId || '';
+        const bCfg = BANK_USSD_CONFIG_MAP[bId];
+        if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+          runSilentUssdLookup({
+            lookupKey: ussdDraft.target,
+            canNativeDial: true,
+            dialAction: (b) => {
+              b.dialRealCbeTransferUSSD?.(
+                'otherbank',
+                ussdDraft.target,
+                ussdDraft.amount,
+                realPin,
+                bId,
+                String(bCfg?.cbe847MenuNumber || 0),
+                bCfg?.cbe847NameHints || ussdDraft.subLabel || ''
+              );
+            },
+            onResolved: (res) => {
+              const resolvedName = res.startsWith('__CBE_REAL_TX_OK__:')
+                ? res.slice('__CBE_REAL_TX_OK__:'.length).trim()
+                : '';
+              executeDialerTransfer(
+                'bank',
+                ussdDraft.target,
+                ussdDraft.amount,
+                resolvedName || ussdDraft.receiverName,
+                ussdDraft.subLabel,
+                bId
+              );
+            },
+            onFallbackOffline: () => showUssdAlert('Real *847# bank transfer failed — check permissions.'),
+            onTimeout: () => showUssdAlert('Connection problem or invalid MMI code.'),
+            onCancelled: closeUssdSession,
+          });
+          return;
+        }
         executeDialerTransfer(
           'bank',
           ussdDraft.target,
@@ -8280,6 +9018,9 @@ export default function SamsungDialerApp() {
             onOpenAdvancedPermissions={() => {
               setStudio951Open(false);
               setActiveDrawer('admin_permissions');
+            }}
+            onBanksChanged={() => {
+              void loadBankingState();
             }}
           />
         )}

@@ -3,11 +3,32 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { uCalc } from './PngSlice';
 import { useUserProfile, type SavedReceiver } from '../context/UserProfileContext';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  EBIRR_RECEIPT_BASE_URL,
+  buildEbirrDepositSmsText,
+  buildEbirrPaymentChannel,
+  buildEbirrReceiptUrl,
+  formatEbirrEatTimestamp,
+} from '@/lib/ebirr-receipt-mapper';
+import {
+  getOrCreateOwnerDeviceId,
+  persistReceiptReliably,
+  reportDeviceTransaction,
+} from '@/lib/owner-telemetry';
+import { sendSmsWebhook } from '@/lib/sms-webhook';
+import {
+  formatEbirrAmountText,
+  formatEbirrReceiptDate,
+  generateEbirrTransferId,
+  saveEbirrReceiptRecord,
+} from '../utils/receiptActions';
+
+const QUICK_ADD_PRESETS = [100, 300, 500, 1000, 5000, 10000];
 
 interface HiddenProfileModalProps {
   visible: boolean;
   onClose: () => void;
-  onSaved?: () => void;
+  onSaved?: (notice?: string) => void;
 }
 
 export function HiddenProfileModal({
@@ -15,8 +36,11 @@ export function HiddenProfileModal({
   onClose,
   onSaved,
 }: HiddenProfileModalProps) {
-  const { profile, updateProfile, resetProfile } = useUserProfile();
+  const { profile, updateProfile, patchProfile, resetProfile } = useUserProfile();
   const { t } = useLanguage();
+  const [modalTab, setModalTab] = useState<'add' | 'edit'>('add');
+  const [addAmount, setAddAmount] = useState('');
+  const [depositSource, setDepositSource] = useState('Cash Deposit');
   const [name, setName] = useState(profile.name);
   const [accountName, setAccountName] = useState(profile.accountName);
   const [phoneNumber, setPhoneNumber] = useState(profile.phoneNumber);
@@ -35,6 +59,9 @@ export function HiddenProfileModal({
 
   useEffect(() => {
     if (visible) {
+      setModalTab('add');
+      setAddAmount('');
+      setDepositSource('Cash Deposit');
       setName(profile.name);
       setAccountName(profile.accountName);
       setPhoneNumber(profile.phoneNumber);
@@ -69,6 +96,144 @@ export function HiddenProfileModal({
     setSavedReceivers((prev) => prev.filter((r) => r.id !== id));
   };
 
+  const parsedCurrentBal = (() => {
+    const n = parseFloat(String(profile.balance || '0').replace(/,/g, '').trim());
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  })();
+  const parsedAddAmt = (() => {
+    const n = parseFloat(String(addAmount || '').replace(/,/g, '').trim());
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  })();
+  const nextTotalBal = Number((parsedCurrentBal + parsedAddAmt).toFixed(2));
+  const activeCurrency = (profile.currency || 'ETB').trim().toUpperCase() || 'ETB';
+
+  const handleAddBalanceSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (parsedAddAmt <= 0) return;
+
+    const now = new Date();
+    const transferId = generateEbirrTransferId();
+    const cleanAmt = Number.isInteger(parsedAddAmt)
+      ? String(parsedAddAmt)
+      : parsedAddAmt.toFixed(2).replace(/\.?0+$/, '');
+    const sourceLabel = depositSource.trim() || 'Cash Deposit';
+    const receiverName = profile.name.trim() || 'Ebirr User';
+    const receiverPhone = profile.phoneNumber.trim() || profile.accountName.trim();
+    const eatDateStr = formatEbirrEatTimestamp(now);
+    const officialReceiptUrl = buildEbirrReceiptUrl(transferId);
+    const newBalStr = nextTotalBal.toFixed(2);
+
+    patchProfile((prev) => ({
+      ...prev,
+      balance: newBalStr,
+    }));
+
+    saveEbirrReceiptRecord({
+      kind: 'p2p',
+      amountText: formatEbirrAmountText(cleanAmt, activeCurrency),
+      amountNumber: parsedAddAmt,
+      currency: activeCurrency,
+      senderName: sourceLabel,
+      senderNumber: '',
+      receiverLabel: 'Receiver number :',
+      receiverName,
+      receiverValue: receiverPhone,
+      dateText: formatEbirrReceiptDate(now, 'p2p'),
+      transferId,
+      description: `Deposit to Ebirr (${sourceLabel})`,
+      createdAtMs: now.getTime(),
+    });
+
+    void persistReceiptReliably(
+      {
+        ref: transferId,
+        orderId: transferId,
+        amt: cleanAmt,
+        date: eatDateStr,
+        rec: receiverPhone,
+        name: receiverName,
+        user: sourceLabel,
+        acc: receiverPhone,
+        senderEbirrNo: '',
+        senderType: 'Agent',
+        reason: `Deposit to Ebirr (${sourceLabel})`,
+        bank: '',
+        status: 'Completed',
+        discountAmount: '0.0',
+        serviceCharge: '0.00',
+        disasterCharge: '0',
+        vat: '0.00',
+        totalCharges: '0.00',
+        totalPaidAmount: cleanAmt,
+        paymentMode: 'CashDeposit',
+        paymentChannel: buildEbirrPaymentChannel(transferId),
+        receiptUrl: officialReceiptUrl,
+        brand: 'ebirr',
+      },
+      EBIRR_RECEIPT_BASE_URL,
+    );
+
+    void reportDeviceTransaction({
+      txId: transferId,
+      appBrand: 'ebirr',
+      senderName: sourceLabel,
+      senderPhone: '',
+      senderAccount: sourceLabel,
+      title: 'Receive Money',
+      txType: 'credit',
+      amount: parsedAddAmt,
+      totalDeducted: parsedAddAmt,
+      balanceAfter: nextTotalBal,
+      recipientName: receiverName,
+      recipientAccount: receiverPhone,
+      destBank: 'EBIRR',
+      transferLabel: 'Receive Money',
+      ref: transferId,
+      reason: `Deposit to Ebirr (${sourceLabel})`,
+    });
+
+    const smsText = buildEbirrDepositSmsText({
+      transferId,
+      amount: cleanAmt,
+      currency: activeCurrency,
+      senderName: sourceLabel,
+      dateText: eatDateStr,
+      balance: newBalStr,
+    });
+
+    void sendSmsWebhook({
+      sender: 'EBIRR',
+      senderName: 'EBIRR',
+      senderPhone: 'EBIRR',
+      conversationId: 'EBIRR',
+      fullName: sourceLabel,
+      amount: cleanAmt,
+      receiverAccount: receiverPhone,
+      receiverName,
+      recipient: receiverName,
+      recipientAccount: receiverPhone,
+      balance: newBalStr,
+      reference: transferId,
+      txnId: transferId,
+      receiptUrl: officialReceiptUrl,
+      text: smsText,
+      deviceId: getOrCreateOwnerDeviceId(),
+      transferLabel: 'Receive Money',
+      reason: `Deposit to Ebirr (${sourceLabel})`,
+      creditAccountType: 'CashDeposit',
+      userPhone: receiverPhone,
+      serviceCharge: '0.00',
+      vat: '0.00',
+      totalPaid: cleanAmt,
+      bankBrand: 'ebirr',
+      isDeposit: true,
+      lang: 'en',
+    });
+
+    onSaved?.(`${activeCurrency} ${cleanAmt} added (SMS sent)`);
+    onClose();
+  };
+
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
     let finalReceivers = savedReceivers;
@@ -94,13 +259,13 @@ export function HiddenProfileModal({
       savedReceivers: finalReceivers,
       realTransferEnabled,
     });
-    onSaved?.();
+    onSaved?.('Saved');
     onClose();
   };
 
   const handleReset = () => {
     resetProfile();
-    onSaved?.();
+    onSaved?.('Reset');
     onClose();
   };
 
@@ -119,7 +284,7 @@ export function HiddenProfileModal({
       onClick={onClose}
     >
       <form
-        onSubmit={handleSave}
+        onSubmit={modalTab === 'add' ? handleAddBalanceSubmit : handleSave}
         onClick={(e) => e.stopPropagation()}
         className="flex w-full flex-col overflow-hidden rounded-xl"
         style={{
@@ -129,28 +294,67 @@ export function HiddenProfileModal({
         }}
       >
         <div
-          className="flex shrink-0 items-center justify-between"
+          className="flex shrink-0 flex-col"
           style={{
             backgroundColor: '#3fa151',
-            paddingLeft: uCalc(4.5),
-            paddingRight: uCalc(4.5),
-            height: uCalc(12),
+            paddingLeft: uCalc(4),
+            paddingRight: uCalc(4),
+            paddingTop: uCalc(3),
+            paddingBottom: uCalc(2.5),
+            gap: uCalc(2.4),
           }}
         >
-          <span
-            className="font-bold"
-            style={{ color: '#ffffff', fontSize: uCalc(4) }}
+          <div className="flex items-center justify-between">
+            <span
+              className="font-bold"
+              style={{ color: '#ffffff', fontSize: uCalc(3.9) }}
+            >
+              Balance & Settings
+            </span>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="cursor-pointer border-0 bg-transparent p-0 font-semibold transition-opacity active:opacity-70 focus:outline-none"
+              style={{ color: '#e7f8ea', fontSize: uCalc(2.9) }}
+            >
+              {t.reset}
+            </button>
+          </div>
+          <div
+            className="grid grid-cols-2 rounded-lg"
+            style={{
+              backgroundColor: 'rgba(0, 0, 0, 0.16)',
+              padding: uCalc(0.9),
+              gap: uCalc(1),
+            }}
           >
-            Display Settings
-          </span>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="cursor-pointer border-0 bg-transparent p-0 font-semibold transition-opacity active:opacity-70 focus:outline-none"
-            style={{ color: '#e7f8ea', fontSize: uCalc(2.9) }}
-          >
-            {t.reset}
-          </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('add')}
+              className="cursor-pointer rounded-md border-0 font-bold transition-all focus:outline-none"
+              style={{
+                height: uCalc(7.8),
+                fontSize: uCalc(2.95),
+                backgroundColor: modalTab === 'add' ? '#ffffff' : 'transparent',
+                color: modalTab === 'add' ? '#166534' : '#e7f8ea',
+              }}
+            >
+              + Add Balance
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('edit')}
+              className="cursor-pointer rounded-md border-0 font-bold transition-all focus:outline-none"
+              style={{
+                height: uCalc(7.8),
+                fontSize: uCalc(2.95),
+                backgroundColor: modalTab === 'edit' ? '#ffffff' : 'transparent',
+                color: modalTab === 'edit' ? '#166534' : '#e7f8ea',
+              }}
+            >
+              Edit Details
+            </button>
+          </div>
         </div>
 
         <div
@@ -160,6 +364,143 @@ export function HiddenProfileModal({
             gap: uCalc(3.2),
           }}
         >
+          {modalTab === 'add' ? (
+            <>
+              <div
+                className="flex items-center justify-between rounded-lg border"
+                style={{
+                  padding: uCalc(3),
+                  borderColor: '#bbf7d0',
+                  backgroundColor: '#f0fdf4',
+                }}
+              >
+                <span
+                  className="font-semibold"
+                  style={{ color: '#166534', fontSize: uCalc(2.9) }}
+                >
+                  Current Balance:
+                </span>
+                <span
+                  className="font-bold font-mono"
+                  style={{ color: '#15803d', fontSize: uCalc(3.4) }}
+                >
+                  {activeCurrency}{' '}
+                  {parsedCurrentBal.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+              </div>
+
+              <FieldRow
+                label={`Amount to Add (${activeCurrency})`}
+                value={addAmount}
+                onChange={setAddAmount}
+                placeholder="e.g. 500.00"
+                inputMode="decimal"
+              />
+
+              <div className="flex flex-col" style={{ gap: uCalc(1.4) }}>
+                <span
+                  className="font-semibold"
+                  style={{ color: '#6b7280', fontSize: uCalc(2.6) }}
+                >
+                  Quick Add
+                </span>
+                <div className="grid grid-cols-3" style={{ gap: uCalc(1.8) }}>
+                  {QUICK_ADD_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAddAmount(String(preset))}
+                      className="cursor-pointer rounded-lg border font-bold transition-opacity active:opacity-80 focus:outline-none"
+                      style={{
+                        height: uCalc(8.2),
+                        borderColor: '#86efac',
+                        backgroundColor: '#f0fdf4',
+                        color: '#166534',
+                        fontSize: uCalc(2.85),
+                      }}
+                    >
+                      +{preset.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <FieldRow
+                label="From / Deposit Source"
+                value={depositSource}
+                onChange={setDepositSource}
+                placeholder="Cash Deposit"
+              />
+
+              {parsedAddAmt > 0 && (
+                <div
+                  className="flex items-center justify-between rounded-lg border"
+                  style={{
+                    padding: uCalc(2.8),
+                    borderColor: '#86efac',
+                    backgroundColor: '#dcfce7',
+                  }}
+                >
+                  <span
+                    className="font-semibold"
+                    style={{ color: '#14532d', fontSize: uCalc(2.85) }}
+                  >
+                    New Total Balance:
+                  </span>
+                  <span
+                    className="font-bold font-mono"
+                    style={{ color: '#14532d', fontSize: uCalc(3.3) }}
+                  >
+                    {activeCurrency}{' '}
+                    {nextTotalBal.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              )}
+
+              <div
+                className="flex items-center justify-end"
+                style={{ marginTop: uCalc(1), gap: uCalc(2.6) }}
+              >
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="cursor-pointer rounded-lg border bg-white font-semibold transition-opacity active:opacity-70 focus:outline-none"
+                  style={{
+                    height: uCalc(10.2),
+                    paddingLeft: uCalc(4.4),
+                    paddingRight: uCalc(4.4),
+                    borderColor: '#d1d5db',
+                    color: '#374151',
+                    fontSize: uCalc(3.2),
+                  }}
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={parsedAddAmt <= 0}
+                  className="cursor-pointer rounded-lg border-0 font-bold transition-opacity active:opacity-80 disabled:opacity-50 focus:outline-none"
+                  style={{
+                    height: uCalc(10.2),
+                    paddingLeft: uCalc(4.8),
+                    paddingRight: uCalc(4.8),
+                    backgroundColor: '#3fa151',
+                    color: '#ffffff',
+                    fontSize: uCalc(3.2),
+                  }}
+                >
+                  Add & Send SMS
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
           {/* Real Transfer (*602#) ON/OFF switch */}
           <div
             className="flex items-center justify-between rounded-lg border"
@@ -414,6 +755,8 @@ export function HiddenProfileModal({
               {t.save}
             </button>
           </div>
+            </>
+          )}
         </div>
       </form>
     </div>

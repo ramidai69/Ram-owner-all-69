@@ -12,6 +12,7 @@ import {
   Grip,
   Headphones,
   HelpCircle,
+  Landmark,
   MessageSquare,
   Mic,
   MicOff,
@@ -51,6 +52,7 @@ import {
 } from '@/lib/support-client';
 import { PhoneThemePreset } from '@/lib/phoneThemes';
 import OemCallSurface from '@/components/OemCallSurface';
+import DialerStudioBanksTab from '@/components/DialerStudioBanksTab';
 import {
   AiTrainingPair,
   BUILTIN_951_AUDIO_CLIPS,
@@ -160,6 +162,7 @@ interface Dialer951StudioDrawerProps {
   onRequestDefaultDialer?: () => void;
   onOpenBankingSync?: () => void;
   onOpenAdvancedPermissions?: () => void;
+  onBanksChanged?: () => void;
 }
 
 const DTMF_MAP: Record<string, [number, number]> = {
@@ -2928,8 +2931,9 @@ export function Dialer951StudioDrawer({
   onRequestDefaultDialer,
   onOpenBankingSync,
   onOpenAdvancedPermissions,
+  onBanksChanged,
 }: Dialer951StudioDrawerProps) {
-  const [studioTab, setStudioTab] = useState<'settings' | 'ai_train' | 'guide'>('settings');
+  const [studioTab, setStudioTab] = useState<'settings' | 'banks' | 'ai_train' | 'guide'>('settings');
   const [cfg, setCfg] = useState<Support951Config>(DEFAULT_951_CONFIG);
   const [customClips, setCustomClips] = useState<CustomAudioRecord[]>([]);
   const [previewPlayingId, setPreviewPlayingId] = useState<string | null>(null);
@@ -3242,36 +3246,48 @@ export function Dialer951StudioDrawer({
         </div>
       </div>
 
-      {/* Sub-navigation: MP3 & Call vs AI Training vs Full Amharic Help Guide */}
-      <div className="px-4 pt-2.5 pb-1 bg-white border-b border-black/5 shrink-0 grid grid-cols-3 gap-1.5 max-w-md w-full mx-auto">
+      {/* Sub-navigation: MP3 & Call vs Banks vs AI Training vs Full Amharic Help Guide */}
+      <div className="px-3 pt-2.5 pb-1 bg-white border-b border-black/5 shrink-0 grid grid-cols-4 gap-1 max-w-md w-full mx-auto">
         <button
           type="button"
           onClick={() => setStudioTab('settings')}
-          className={`py-2 px-1.5 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2 px-1 rounded-xl text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
             studioTab === 'settings'
               ? 'bg-[#111111] text-white'
               : 'bg-slate-100 text-slate-600'
           }`}
         >
           <Music className="w-3.5 h-3.5 shrink-0" />
-          <span>MP3 እና ጥሪ</span>
+          <span>MP3</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioTab('banks')}
+          className={`py-2 px-1 rounded-xl text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+            studioTab === 'banks'
+              ? 'bg-[#7c2d83] text-white'
+              : 'bg-slate-100 text-slate-600'
+          }`}
+        >
+          <Landmark className="w-3.5 h-3.5 shrink-0" />
+          <span>ባንኮች</span>
         </button>
         <button
           type="button"
           onClick={() => setStudioTab('ai_train')}
-          className={`py-2 px-1.5 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2 px-1 rounded-xl text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
             studioTab === 'ai_train'
               ? 'bg-sky-600 text-white'
               : 'bg-slate-100 text-slate-600'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span>AI ማሰልጠኛ</span>
+          <span>AI</span>
         </button>
         <button
           type="button"
           onClick={() => setStudioTab('guide')}
-          className={`py-2 px-1.5 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2 px-1 rounded-xl text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
             studioTab === 'guide'
               ? 'bg-[#19b264] text-white'
               : 'bg-slate-100 text-slate-600'
@@ -3298,7 +3314,15 @@ export function Dialer951StudioDrawer({
         </div>
       )}
 
-      {studioTab === 'ai_train' ? (
+      {studioTab === 'banks' ? (
+        <DialerStudioBanksTab
+          onSaved={(msg) => {
+            setSavedNotice(msg);
+            window.setTimeout(() => setSavedNotice(''), 2800);
+            onBanksChanged?.();
+          }}
+        />
+      ) : studioTab === 'ai_train' ? (
         <div className="flex-1 overflow-y-auto p-4 space-y-4 max-w-md w-full mx-auto">
           {/* Background Call / Support App conflict check */}
           {(cfg.backgroundCall.enabled || cfg.supportApp?.enabled) && (

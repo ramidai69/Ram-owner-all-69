@@ -92,9 +92,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(dashenUrl);
     }
 
+    const reqBrand = (searchParams.get('brand') || '').trim().toLowerCase();
+    const storedReasonLow = String(stored?.reason || '').toLowerCase();
+    const storedUrlLow = String((stored as { receiptUrl?: string } | null)?.receiptUrl || '').toLowerCase();
+    const looksLikeCbeReceipt =
+      reqBrand === 'cbebirr' ||
+      storedReasonLow.includes('cbebirr') ||
+      storedReasonLow.includes('customer transfer to cbe') ||
+      storedReasonLow.includes('mmtobank') ||
+      storedReasonLow.includes('via ips') ||
+      (!storedUrlLow.includes('reciept-ebirr-com') &&
+        !storedUrlLow.includes('/kaafimf/') &&
+        /^(?:DL|FT|DJ)[0-9A-Z]{6,14}$/i.test(String(ref || '').trim()));
     if (
-      (stored?.brand === 'ebirr' || (searchParams.get('brand') || '').trim().toLowerCase() === 'ebirr') &&
-      (searchParams.get('brand') || '').trim().toLowerCase() !== 'cbebirr'
+      (stored?.brand === 'ebirr' || reqBrand === 'ebirr') &&
+      !looksLikeCbeReceipt
     ) {
       const ebirrUrl = new URL(
         ref && ref !== '-'
@@ -179,12 +191,14 @@ export async function GET(req: NextRequest) {
     const isPhoneRec = rec.startsWith('09') || rec.startsWith('07') || (rec.startsWith('251') && rec.length >= 11);
     const creditLabel = cleanDestBank
       ? cleanDestBank
-      : (isPhoneRec ? 'Customer E-money Account' : 'CBE Bank Account');
+      : (isPhoneRec ? 'Customer E-money Account' : 'CBE');
     const creditAccountText = `${rec} - ${creditLabel}`;
 
     const customerLines = wrapReceiptLines(upperUser, 25, 2);
     const creditLines = wrapReceiptLines(creditAccountText, 29, 2);
     const recvLines = recName ? wrapReceiptLines(recName, 29, 2) : [];
+    const creditWrapped = creditLines.length > 1;
+    const recvY = creditWrapped ? 830 : 816;
     const wordsLines = wrapReceiptLines(amountInWordsString, 66, 2);
     const wordsWrapped = wordsLines.length > 1;
     const reasonY = wordsWrapped ? 1488 : 1474;
@@ -288,8 +302,8 @@ export async function GET(req: NextRequest) {
           ${t('Credit Account', 13, 771)}
           ${creditLines.map((line, i) => t(line, 887, 771 + i * 25.6, { fontSize: line.length > 32 ? 19.8 : 22.2 })).join('')}
 
-          ${t('Receiver Name', 13, 826)}
-          ${recvLines.map((line, i) => t(line, 887, 826 + i * 25.6, { fontSize: line.length > 32 ? 19.8 : 22.2 })).join('')}
+          ${t('Receiver Name', 13, recvY)}
+          ${recvLines.map((line, i) => t(line, 887, recvY + i * 25.6, { fontSize: line.length > 32 ? 19.8 : 22.2 })).join('')}
 
           ${t('Order ID', 13, 895)}
           ${t(orderId, 887, 895)}

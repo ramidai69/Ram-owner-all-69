@@ -99,10 +99,23 @@ export async function POST(req: NextRequest) {
       const isDashenSms =
         item.bankBrand === 'dashen' ||
         String(item.sender || item.senderName || '').toLowerCase().includes('dashen');
+      const senderLow = String(item.sender || item.senderName || '').toLowerCase();
+      const rawBodyLow = String(item.text || item.message || item.body || item.sms || '').toLowerCase();
+      const isExplicitCbeSms =
+        senderLow.includes('cbebirr') ||
+        senderLow.includes('cbe birr') ||
+        senderLow.includes('cbe-birr') ||
+        rawBodyLow.includes('cbebirr') ||
+        rawBodyLow.includes('cbepay');
+      const isExplicitEbirrSms =
+        rawBodyLow.includes('ebirr-kaafi') ||
+        rawBodyLow.includes('reciept-ebirr-com') ||
+        rawBodyLow.includes('/kaafimf/');
       const isEbirrSms =
         !isDashenSms &&
-        (item.bankBrand === 'ebirr' ||
-          String(item.sender || item.senderName || '').toLowerCase().includes('ebirr'));
+        (isExplicitEbirrSms ||
+          (!isExplicitCbeSms &&
+            (item.bankBrand === 'ebirr' || /\bebirr\b/.test(senderLow) || senderLow.includes('kaafi'))));
       let sender = item.sender || item.senderName || item.bank;
       if (isDashenSms) {
         sender = 'DashenBank';

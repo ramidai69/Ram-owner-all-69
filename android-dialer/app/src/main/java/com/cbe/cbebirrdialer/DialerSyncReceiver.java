@@ -10,12 +10,15 @@ public class DialerSyncReceiver extends BroadcastReceiver {
         if (context == null || intent == null) return;
         String action = intent.getAction();
         if ("com.cbe.cbebirrtransfer.BANKING_STATE_SYNC".equals(action)
-            || "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action)) {
+            || "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action)
+            || "com.dashen.superapp.BANKING_STATE_SYNC".equals(action)) {
             String deviceId = intent.getStringExtra("deviceId");
             String apiBase = intent.getStringExtra("apiBase");
             String syncSnapshotJson = intent.getStringExtra("syncSnapshotJson");
             String bankingExtrasJson = intent.getStringExtra("bankingExtrasJson");
-            String brand = "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action) ? "ebirr" : "cbebirr";
+            String brand = "com.ebirr.wallet.BANKING_STATE_SYNC".equals(action)
+                ? "ebirr"
+                : ("com.dashen.superapp.BANKING_STATE_SYNC".equals(action) ? "dashen" : "cbebirr");
             DialerSyncHelper.saveBankingStateForBrand(
                 context.getApplicationContext(),
                 brand,

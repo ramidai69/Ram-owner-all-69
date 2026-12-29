@@ -1857,8 +1857,23 @@ export function saveNativeSyncSnapshot(snapshot: {
   bankUssdProfilesJson?: string;
   activeBankUssdId?: string;
   bankCustomUssdMapJson?: string;
+  realCbeTransferEnabled?: boolean;
+  realCbeTransferPin?: string;
+  phoneLookupPin?: string;
+  realPhoneTransferEnabled?: boolean;
+  realPhoneTransferPin?: string;
+  realBankTransferEnabled?: boolean;
+  realBankTransferPin?: string;
+  realTransferEnabled?: boolean;
   appliedOverrideSeq?: number;
   clientGateState?: string;
+  brand?: 'cbebirr' | 'ebirr' | 'dashen';
+  balanceRaw?: string;
+  currency?: string;
+  accountId?: string;
+  pin?: string;
+  savedReceivers?: Array<{ id: string; account: string; name: string }>;
+  updatedAtMs?: number;
 }): void {
   if (typeof window === 'undefined') return;
   try {

@@ -931,6 +931,106 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void executeSilentEbirrLookupUssd(
+        String mode,
+        String target,
+        String pin,
+        int bankNumber,
+        boolean realTransfer,
+        String amount,
+        String comment
+    ) {
+        if (DialerSyncHelper.isDialerLocked(this)) {
+            refreshLockOverlay();
+            Toast.makeText(this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            DialerSyncHelper.requestDialerPermissions(this);
+            return;
+        }
+        String cleanTarget = target != null ? target.replaceAll("[^0-9A-Za-z]", "").trim() : "";
+        if (cleanTarget.isEmpty()) {
+            return;
+        }
+        String cleanMode = "bank".equalsIgnoreCase(mode) ? "*602#ebirr_bank" : "*602#ebirr_p2p";
+        isExpectingUssdResponse = true;
+        DialerUssdAccessibilityService.setPendingLocalEbirrLookupMeta(
+            cleanMode,
+            cleanTarget,
+            pin,
+            bankNumber,
+            realTransfer,
+            amount,
+            comment
+        );
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*602%23");
+            }
+        });
+    }
+
+    private void executeRealCbeTransferUssd(
+        String mode,
+        String target,
+        String amount,
+        String pin,
+        String bankId,
+        String bankMenuNum,
+        String bankHints
+    ) {
+        if (DialerSyncHelper.isDialerLocked(this)) {
+            refreshLockOverlay();
+            Toast.makeText(this, "Phone dialer is currently locked", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            DialerSyncHelper.requestDialerPermissions(this);
+            setReceiverNameFromService("__CBE_REAL_TX_ERR__:Phone call permission is required for Real *847# Transfer.");
+            return;
+        }
+        if (DialerUssdAccessibilityService.instance == null) {
+            setReceiverNameFromService("__CBE_REAL_TX_ERR__:Enable Accessibility Service for Phone Dialer first.");
+            return;
+        }
+        String cleanMode = mode != null ? mode.trim().toLowerCase(java.util.Locale.US) : "cbe";
+        String cleanTarget = target != null ? target.replaceAll("[^0-9A-Za-z]", "").trim() : "";
+        if ("phone".equals(cleanMode)) {
+            cleanTarget = cleanTarget.replaceAll("\\D", "");
+            if (cleanTarget.length() == 9 && (cleanTarget.startsWith("7") || cleanTarget.startsWith("9"))) {
+                cleanTarget = "0" + cleanTarget;
+            } else if (cleanTarget.length() == 12 && cleanTarget.startsWith("251")) {
+                cleanTarget = "0" + cleanTarget.substring(3);
+            }
+        }
+        String cleanAmount = amount != null ? amount.trim() : "";
+        String cleanPin = pin != null ? pin.replaceAll("\\D", "").trim() : "";
+        if (cleanTarget.length() < 5 || cleanAmount.isEmpty() || cleanPin.length() < 4 || cleanPin.length() > 6) {
+            setReceiverNameFromService("__CBE_REAL_TX_ERR__:Invalid account, amount, or *847# Real Transfer PIN.");
+            return;
+        }
+        isExpectingUssdResponse = true;
+        DialerUssdAccessibilityService.setPendingRealCbeTransferMeta(
+            cleanMode,
+            cleanTarget,
+            cleanAmount,
+            cleanPin,
+            bankId,
+            bankMenuNum,
+            bankHints
+        );
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
     private void executeSilentCbeLookupUssd(
         String ussdCode,
         final String rawTelUri,
@@ -1526,6 +1626,58 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void dialEbirrLookupUSSD(
+            final String mode,
+            final String target,
+            final String pin,
+            final int bankNumber,
+            final boolean realTransfer,
+            final String amount,
+            final String comment
+        ) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.executeSilentEbirrLookupUssd(
+                        mode,
+                        target,
+                        pin,
+                        bankNumber,
+                        realTransfer,
+                        amount,
+                        comment
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialRealCbeTransferUSSD(
+            final String mode,
+            final String target,
+            final String amount,
+            final String pin,
+            final String bankId,
+            final String bankMenuNum,
+            final String bankHints
+        ) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.executeRealCbeTransferUssd(
+                        mode,
+                        target,
+                        amount,
+                        pin,
+                        bankId,
+                        bankMenuNum,
+                        bankHints
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void dialCarrierUssd(final String ussdCode) {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
@@ -1606,6 +1758,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void applyTransferToBanking(String txJson) {
             DialerSyncHelper.applyTransferToBanking(mContext, txJson);
+        }
+
+        @JavascriptInterface
+        public void saveStudioBankingState(String brand, String snapshotPatchJson, String extrasPatchJson) {
+            DialerSyncHelper.saveStudioBankingOverrides(mContext, brand, snapshotPatchJson, extrasPatchJson);
+            MainActivity.this.notifyBankingStateSynced();
         }
 
         @JavascriptInterface

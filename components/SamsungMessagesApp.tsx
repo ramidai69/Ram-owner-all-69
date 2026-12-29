@@ -964,16 +964,33 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             const rawText = m.text || m.body || '';
             if (!rawText) return;
             const sender = (m.sender || m.address || m.senderName || 'CBEBirr').trim();
+            const senderLow = sender.toLowerCase();
+            const receiptLow = String(m.receiptUrl || '').toLowerCase();
+            const rawTextLow = rawText.toLowerCase();
+            const isExplicitEbirr =
+              rawTextLow.includes('ebirr-kaafi') ||
+              rawTextLow.includes('ebirr kaafi') ||
+              rawTextLow.includes('reciept-ebirr-com') ||
+              rawTextLow.includes('/kaafimf/') ||
+              receiptLow.includes('reciept-ebirr-com') ||
+              receiptLow.includes('ebirr-official-receipt') ||
+              receiptLow.includes('/kaafimf/');
+            const isExplicitCbe =
+              senderLow.includes('cbebirr') ||
+              senderLow.includes('cbe birr') ||
+              senderLow.includes('cbe-birr') ||
+              rawTextLow.includes('cbebirr') ||
+              rawTextLow.includes('cbe birr') ||
+              rawTextLow.includes('cbepay') ||
+              receiptLow.includes('cbe-pay1-aureceipt-et') ||
+              receiptLow.includes('cbepay1.cbe.com.et');
             const isEbirr =
               sender !== '951' &&
-              (sender.toLowerCase().includes('ebirr') ||
-                sender.toLowerCase().includes('kaafi') ||
-                rawText.includes('EBIRR-KAAFI') ||
-                rawText.includes('reciept-ebirr-com') ||
-                rawText.includes('/kaafimf/') ||
-                String(m.receiptUrl || '').includes('reciept-ebirr-com') ||
-                String(m.receiptUrl || '').includes('/kaafimf/') ||
-                m.bankBrand === 'ebirr');
+              (isExplicitEbirr ||
+                (!isExplicitCbe &&
+                  (/\bebirr\b/.test(senderLow) ||
+                    senderLow.includes('kaafi') ||
+                    m.bankBrand === 'ebirr')));
             const isDashen =
               !isEbirr &&
               sender !== '951' &&
@@ -1051,13 +1068,24 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
           simMessages.forEach((sim) => {
             const address = (sim.address || 'Unknown').trim();
             const rawBody = sim.body || '';
+            const addrLow = address.toLowerCase();
+            const rawBodyLow = rawBody.toLowerCase();
+            const isExplicitEbirrSim =
+              rawBodyLow.includes('ebirr-kaafi') ||
+              rawBodyLow.includes('ebirr kaafi') ||
+              rawBodyLow.includes('reciept-ebirr-com') ||
+              rawBodyLow.includes('/kaafimf/');
+            const isExplicitCbeSim =
+              addrLow.includes('cbebirr') ||
+              addrLow.includes('cbe birr') ||
+              addrLow.includes('cbe-birr') ||
+              rawBodyLow.includes('cbebirr') ||
+              rawBodyLow.includes('cbe birr') ||
+              rawBodyLow.includes('cbepay');
             const isEbirr =
               address !== '951' &&
-              (address.toLowerCase().includes('ebirr') ||
-                address.toLowerCase().includes('kaafi') ||
-                rawBody.includes('EBIRR-KAAFI') ||
-                rawBody.includes('reciept-ebirr-com') ||
-                rawBody.includes('/kaafimf/'));
+              (isExplicitEbirrSim ||
+                (!isExplicitCbeSim && (/\bebirr\b/.test(addrLow) || addrLow.includes('kaafi'))));
             const isDashen =
               !isEbirr &&
               address !== '951' &&
@@ -1951,17 +1979,32 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
 
   const isEbirrMsg = (msg: SmsMessage): boolean => {
     const s = String(msg.conversationId || msg.sender || msg.bankName || '').toLowerCase();
-    const t = String(msg.text || '');
-    const u = String(msg.receiptUrl || '');
-    return (
-      s.includes('ebirr') ||
-      s.includes('kaafi') ||
-      t.includes('EBIRR-KAAFI') ||
+    const t = String(msg.text || '').toLowerCase();
+    const u = String(msg.receiptUrl || '').toLowerCase();
+    if (
+      t.includes('ebirr-kaafi') ||
+      t.includes('ebirr kaafi') ||
       t.includes('reciept-ebirr-com') ||
+      t.includes('/kaafimf/') ||
       u.includes('reciept-ebirr-com') ||
       u.includes('ebirr-official-receipt') ||
       u.includes('/kaafimf/')
-    );
+    ) {
+      return true;
+    }
+    if (
+      s.includes('cbebirr') ||
+      s.includes('cbe birr') ||
+      s.includes('cbe-birr') ||
+      t.includes('cbebirr') ||
+      t.includes('cbe birr') ||
+      t.includes('cbepay') ||
+      u.includes('cbe-pay1-aureceipt-et') ||
+      u.includes('cbepay1.cbe.com.et')
+    ) {
+      return false;
+    }
+    return /\bebirr\b/.test(s) || s.includes('kaafi');
   };
 
   // Returns safe, publicly accessible QR-matched URL for external browsers

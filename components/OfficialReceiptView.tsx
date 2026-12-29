@@ -324,7 +324,7 @@ export function OfficialReceiptCore({
   const isPhoneTx = activeRec.startsWith('09') || activeRec.startsWith('07') || (activeRec.startsWith('251') && activeRec.length >= 11);
   const creditAccType = activeBank
     ? activeBank
-    : (isPhoneTx ? 'Customer E-money Account' : 'CBE Bank Account');
+    : (isPhoneTx ? 'Customer E-money Account' : 'CBE');
   const resolvedPaymentReason =
     activeReason || (activeBank ? 'Customer transfer to other banks via IPS' : 'Customer transfer to CBE account');
 

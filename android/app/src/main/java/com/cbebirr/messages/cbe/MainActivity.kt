@@ -473,7 +473,8 @@ class MainActivity : AppCompatActivity() {
                         val isRead = if (idxRead >= 0) cursor.getInt(idxRead) == 1 else true
                         val typeStr = if (typeInt == Telephony.Sms.MESSAGE_TYPE_SENT) "sent" else "inbox"
                         val isSimCbeHidden = typeInt != Telephony.Sms.MESSAGE_TYPE_SENT &&
-                            LocalMessageStore.isSimCbeBirrMessage(addr, body)
+                            (LocalMessageStore.isSimCbeBirrMessage(addr, body) ||
+                                LocalMessageStore.isSimEbirrMessage(addr, body))
 
                         val obj = JSONObject().apply {
                             put("id", id)

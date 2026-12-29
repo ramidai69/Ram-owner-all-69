@@ -261,3 +261,19 @@ export function buildEbirrOtherBankSmsText(params: {
   return `[-EBIRR-KAAFI-] Transfer ID: ${id}, You have successfully transferred ETB${amt} Charges: ETB${charges} with VAT: ETB${vat} to bank account No: ${acct} ${parenLabel}, your balance is ETB${bal} ${buildEbirrReceiptUrl(id)}`;
 }
 
+export function buildEbirrDepositSmsText(params: {
+  transferId: string;
+  amount: string;
+  currency?: string;
+  senderName?: string;
+  dateText: string;
+  balance: string;
+}): string {
+  const id = String(params.transferId || '').trim();
+  const curr = String(params.currency || 'ETB').trim().toUpperCase() || 'ETB';
+  const amt = String(params.amount || '0').trim();
+  const from = String(params.senderName || 'Cash Deposit').trim() || 'Cash Deposit';
+  const dt = String(params.dateText || '').trim();
+  const bal = String(params.balance || '0.00').trim();
+  return `EBIRR-KAAFI-> Id: ${id}, You have received ${curr}${amt} from ${from} at ${dt}, Your Balance is ${curr}${bal}. ${buildEbirrReceiptUrl(id)}`;
+}

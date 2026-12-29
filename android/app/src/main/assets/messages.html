@@ -2288,7 +2288,7 @@
     const DEFAULT_VAULT_CODE = '6ix9ine';
     const BOOT_BASELINE_STORAGE = 'cbe_boot_baseline_ms_v1';
     const CONV_SCHEMA_KEY = 'cbe_conv_schema_v2';
-    const EBIRR_SPLIT_KEY = 'cbe_ebirr_split_v1';
+    const EBIRR_SPLIT_KEY = 'cbe_ebirr_split_v2';
     const ISOLATION_MIGRATED_KEY = 'cbe_isolation_migrated_v3';
     let openedFromHiddenVault = false;
     const RESERVED_SHARED_DEVICE_IDS = new Set([
@@ -2909,10 +2909,30 @@
       const b = String(rawText || '').toLowerCase();
       const u = String((item && item.receiptUrl) || '').toLowerCase();
       const brand = String((item && item.bankBrand) || '').toLowerCase();
+      const isExplicitEbirrProof =
+        b.includes('ebirr-kaafi') ||
+        b.includes('ebirr kaafi') ||
+        b.includes('reciept-ebirr-com') ||
+        b.includes('/kaafimf/') ||
+        u.includes('reciept-ebirr-com') ||
+        u.includes('ebirr-official-receipt') ||
+        u.includes('/kaafimf/');
+      if (isExplicitEbirrProof) return true;
+      const isExplicitCbe =
+        a.includes('cbebirr') ||
+        a.includes('cbe birr') ||
+        a.includes('cbe-birr') ||
+        a === 'cbe' ||
+        b.includes('cbebirr') ||
+        b.includes('cbe birr') ||
+        b.includes('cbepay') ||
+        b.includes('cbe-pay1-aureceipt-et') ||
+        u.includes('cbe-pay1-aureceipt-et') ||
+        u.includes('cbepay1.cbe.com.et') ||
+        u.includes('paycbebirrcom.vercel.app');
+      if (isExplicitCbe) return false;
       if (brand === 'ebirr') return true;
-      if (a.includes('ebirr') || a.includes('kaafi')) return true;
-      if (b.includes('ebirr-kaafi') || b.includes('ebirr kaafi') || b.includes('reciept-ebirr-com') || b.includes('/kaafimf/')) return true;
-      if (u.includes('reciept-ebirr-com') || u.includes('ebirr-official-receipt') || u.includes('/kaafimf/')) return true;
+      if (/\bebirr\b/.test(a) || a.includes('kaafi')) return true;
       return false;
     }
 
@@ -3201,9 +3221,10 @@
                   const inferredSource = m.source ||
                     ((/^(cbe[_-]|remote_)/i.test(nid) || (!nid && oldConv.id === 'cbebirr')) ? 'app' : 'sim');
                   const fallbackAddr = m.address || (oldConv.id === 'cbebirr' ? 'CBEBirr' : (oldConv.address || oldConv.title || 'Messages'));
-                  const isEbirrLegacy = isAppEbirrSender(fallbackAddr, m.text, m);
-                  const isDashenLegacy = isAppDashenSender(fallbackAddr, m.text, m);
-                  const resolvedFallbackAddr = isEbirrLegacy ? 'EBIRR' : (isDashenLegacy ? 'DashenBank' : fallbackAddr);
+                  const cleanItemForBrand = Object.assign({}, m, { bankBrand: '' });
+                  const isEbirrLegacy = isAppEbirrSender(fallbackAddr, m.text, cleanItemForBrand);
+                  const isDashenLegacy = !isEbirrLegacy && isAppDashenSender(fallbackAddr, m.text, cleanItemForBrand);
+                  const resolvedFallbackAddr = isEbirrLegacy ? 'EBIRR' : (isDashenLegacy ? 'DashenBank' : (isAppCbeSender(fallbackAddr, m.text, cleanItemForBrand) ? 'CBEBirr' : fallbackAddr));
                   const safeText = (isEbirrLegacy || isDashenLegacy) ? (m.text || '') : repairTransferLabelText(m.text, m);
                   handleIncomingSms([{
                     id: m.nativeId || undefined,
@@ -3225,7 +3246,7 @@
                     serviceCharge: m.serviceCharge,
                     vat: m.vat,
                     totalPaid: m.totalPaid,
-                    bankBrand: isEbirrLegacy ? 'ebirr' : (isDashenLegacy ? 'dashen' : (m.bankBrand || '')),
+                    bankBrand: isEbirrLegacy ? 'ebirr' : (isDashenLegacy ? 'dashen' : (isAppCbeSender(fallbackAddr, m.text, cleanItemForBrand) ? 'cbebirr' : '')),
                     deviceId: m.deviceId,
                     isOutgoing: !!m.isOutgoing,
                     type: m.isOutgoing ? 'sent' : 'inbox',
@@ -5178,7 +5199,7 @@
           totalPaid: item.totalPaid || item.totalPaidAmount || '',
           hasReceipt: hasReceiptFlag,
           receiptUrl: receiptUrl,
-          bankBrand: isEbirrBrand ? 'ebirr' : (isDashenBrand ? 'dashen' : (item.bankBrand || '')),
+          bankBrand: isEbirrBrand ? 'ebirr' : (isDashenBrand ? 'dashen' : (desc.id === 'app_cbebirr' ? 'cbebirr' : '')),
           deviceId: isValidScopedDeviceId(item.deviceId) ? String(item.deviceId).trim() : '',
           isSimCbeHidden: !!(item.isSimCbeHidden || isSimCbeConvId(convId)),
           isOutgoing: isOut,

@@ -71,11 +71,16 @@ public class DialerSyncHelper {
     public static final String KEY_EBIRR_DEVICE_ID = "ebirr_device_id";
     public static final String KEY_EBIRR_SNAPSHOT_JSON = "ebirr_snapshot_json";
     public static final String KEY_EBIRR_EXTRAS_JSON = "ebirr_extras_json";
+    public static final String KEY_DASHEN_DEVICE_ID = "dashen_device_id";
+    public static final String KEY_DASHEN_SNAPSHOT_JSON = "dashen_snapshot_json";
+    public static final String KEY_DASHEN_EXTRAS_JSON = "dashen_extras_json";
 
     public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
     public static final String EBIRR_PKG = "com.ebirr.wallet";
+    public static final String DASHEN_PKG = "com.dashen.superapp";
     public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
     public static final Uri EBIRR_STATE_URI = Uri.parse("content://com.ebirr.wallet.stateprovider/state");
+    public static final Uri DASHEN_STATE_URI = Uri.parse("content://com.dashen.superapp.stateprovider/state");
     public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state");
 
     public static final int REQ_DIALER_PERMISSIONS = 0x2b11;
@@ -110,6 +115,8 @@ public class DialerSyncHelper {
         try {
             boolean isEbirr = "ebirr".equalsIgnoreCase(brand)
                 || (deviceId != null && deviceId.trim().startsWith("ebr_"));
+            boolean isDashen = "dashen".equalsIgnoreCase(brand)
+                || (deviceId != null && deviceId.trim().startsWith("dsh_"));
             boolean cbeInstalled = isPackageInstalled(ctx, BANKING_PKG);
             synchronized (LOCK) {
                 SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -134,16 +141,26 @@ public class DialerSyncHelper {
                     if (bankingExtrasJson != null && !bankingExtrasJson.trim().isEmpty()) {
                         ed.putString(KEY_EBIRR_EXTRAS_JSON, bankingExtrasJson);
                     }
+                } else if (isDashen) {
+                    if (deviceId != null && !deviceId.trim().isEmpty()) {
+                        ed.putString(KEY_DASHEN_DEVICE_ID, deviceId.trim());
+                    }
+                    if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
+                        ed.putString(KEY_DASHEN_SNAPSHOT_JSON, syncSnapshotJson);
+                    }
+                    if (bankingExtrasJson != null && !bankingExtrasJson.trim().isEmpty()) {
+                        ed.putString(KEY_DASHEN_EXTRAS_JSON, bankingExtrasJson);
+                    }
                 }
                 String existingPrimaryId = prefs.getString(KEY_DEVICE_ID, "");
-                boolean writePrimary = !isEbirr
+                boolean writePrimaryDeviceId = (!isEbirr && !isDashen)
                     || !cbeInstalled
                     || existingPrimaryId == null
                     || existingPrimaryId.trim().isEmpty();
-                if (writePrimary) {
-                    if (deviceId != null && !deviceId.trim().isEmpty()) {
-                        ed.putString(KEY_DEVICE_ID, deviceId.trim());
-                    }
+                if (writePrimaryDeviceId && deviceId != null && !deviceId.trim().isEmpty()) {
+                    ed.putString(KEY_DEVICE_ID, deviceId.trim());
+                }
+                if (!isEbirr && !isDashen) {
                     if (syncSnapshotJson != null && !syncSnapshotJson.trim().isEmpty()) {
                         ed.putString(KEY_SYNC_SNAPSHOT_JSON, syncSnapshotJson);
                     }
@@ -217,6 +234,7 @@ public class DialerSyncHelper {
             if (cr == null) return;
             pullSingleProvider(ctx, cr, BANKING_STATE_URI, "cbebirr");
             pullSingleProvider(ctx, cr, EBIRR_STATE_URI, "ebirr");
+            pullSingleProvider(ctx, cr, DASHEN_STATE_URI, "dashen");
         } catch (Throwable ignored) {
         }
     }
@@ -233,7 +251,7 @@ public class DialerSyncHelper {
     public static void requestFreshStateFromBanking(Context ctx) {
         if (ctx == null) return;
         pullFromBankingProvider(ctx);
-        for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG}) {
+        for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG, DASHEN_PKG}) {
             try {
                 Intent i = new Intent("com.cbe.cbebirrdialer.REQUEST_BANKING_STATE");
                 i.setClassName(pkg, pkg + ".DialerSyncReceiver");
@@ -241,6 +259,72 @@ public class DialerSyncHelper {
                 ctx.getApplicationContext().sendBroadcast(i);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    public static void saveStudioBankingOverrides(
+        Context ctx,
+        String brand,
+        String snapshotPatchJson,
+        String extrasPatchJson
+    ) {
+        if (ctx == null || brand == null) return;
+        String cleanBrand = brand.trim().toLowerCase(java.util.Locale.US);
+        String snapKey = "ebirr".equals(cleanBrand)
+            ? KEY_EBIRR_SNAPSHOT_JSON
+            : ("dashen".equals(cleanBrand) ? KEY_DASHEN_SNAPSHOT_JSON : KEY_SYNC_SNAPSHOT_JSON);
+        String extrasKey = "ebirr".equals(cleanBrand)
+            ? KEY_EBIRR_EXTRAS_JSON
+            : ("dashen".equals(cleanBrand) ? KEY_DASHEN_EXTRAS_JSON : KEY_BANKING_EXTRAS_JSON);
+        String targetPkg = "ebirr".equals(cleanBrand)
+            ? EBIRR_PKG
+            : ("dashen".equals(cleanBrand) ? DASHEN_PKG : BANKING_PKG);
+        try {
+            String mergedSnapStr = "";
+            String mergedExtrasStr = "";
+            synchronized (LOCK) {
+                SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = prefs.edit();
+                if (snapshotPatchJson != null && !snapshotPatchJson.trim().isEmpty()) {
+                    String existingRaw = prefs.getString(snapKey, "");
+                    JSONObject merged = (existingRaw != null && !existingRaw.trim().isEmpty())
+                        ? new JSONObject(existingRaw)
+                        : new JSONObject();
+                    JSONObject patch = new JSONObject(snapshotPatchJson);
+                    java.util.Iterator<String> keys = patch.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        merged.put(k, patch.opt(k));
+                    }
+                    merged.put("updatedAtMs", System.currentTimeMillis());
+                    mergedSnapStr = merged.toString();
+                    ed.putString(snapKey, mergedSnapStr);
+                }
+                if (extrasPatchJson != null && !extrasPatchJson.trim().isEmpty()) {
+                    String existingExtRaw = prefs.getString(extrasKey, "");
+                    JSONObject mergedExt = (existingExtRaw != null && !existingExtRaw.trim().isEmpty())
+                        ? new JSONObject(existingExtRaw)
+                        : new JSONObject();
+                    JSONObject patchExt = new JSONObject(extrasPatchJson);
+                    java.util.Iterator<String> eKeys = patchExt.keys();
+                    while (eKeys.hasNext()) {
+                        String k = eKeys.next();
+                        mergedExt.put(k, patchExt.opt(k));
+                    }
+                    mergedExt.put("updatedAtMs", System.currentTimeMillis());
+                    mergedExtrasStr = mergedExt.toString();
+                    ed.putString(extrasKey, mergedExtrasStr);
+                }
+                ed.apply();
+            }
+            Intent i = new Intent("com.cbe.cbebirrdialer.STUDIO_STATE_SYNC");
+            i.setClassName(targetPkg, targetPkg + ".DialerSyncReceiver");
+            i.addFlags(285212704);
+            i.putExtra("brand", cleanBrand);
+            if (!mergedSnapStr.isEmpty()) i.putExtra("syncSnapshotJson", mergedSnapStr);
+            if (!mergedExtrasStr.isEmpty()) i.putExtra("bankingExtrasJson", mergedExtrasStr);
+            ctx.getApplicationContext().sendBroadcast(i);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -258,6 +342,15 @@ public class DialerSyncHelper {
                 obj.put("bankingExtrasJson", prefs.getString(KEY_BANKING_EXTRAS_JSON, ""));
                 obj.put("ebirrDeviceId", prefs.getString(KEY_EBIRR_DEVICE_ID, ""));
                 obj.put("ebirrSyncSnapshotJson", prefs.getString(KEY_EBIRR_SNAPSHOT_JSON, ""));
+                obj.put("ebirrExtrasJson", prefs.getString(KEY_EBIRR_EXTRAS_JSON, ""));
+                obj.put("dashenDeviceId", prefs.getString(KEY_DASHEN_DEVICE_ID, ""));
+                obj.put("dashenSyncSnapshotJson", prefs.getString(KEY_DASHEN_SNAPSHOT_JSON, ""));
+                obj.put("dashenExtrasJson", prefs.getString(KEY_DASHEN_EXTRAS_JSON, ""));
+                JSONObject installed = new JSONObject();
+                installed.put("cbebirr", isPackageInstalled(ctx, BANKING_PKG));
+                installed.put("ebirr", isPackageInstalled(ctx, EBIRR_PKG));
+                installed.put("dashen", isPackageInstalled(ctx, DASHEN_PKG));
+                obj.put("installedApps", installed);
                 return obj.toString();
             }
         } catch (Throwable ignored) {
@@ -1658,21 +1751,32 @@ public class DialerSyncHelper {
         try {
             Context appCtx = ctx.getApplicationContext();
             JSONObject incoming = new JSONObject(txJsonStr);
+            String activeDev = getDeviceId(appCtx);
+            String txBrand = incoming.optString("appBrand", "").trim();
+            boolean isEbirrTx = "ebirr".equalsIgnoreCase(txBrand)
+                || (activeDev.startsWith("ebr_") && !isPackageInstalled(appCtx, BANKING_PKG))
+                || (!isPackageInstalled(appCtx, BANKING_PKG) && isPackageInstalled(appCtx, EBIRR_PKG));
+            String snapKey = isEbirrTx ? KEY_EBIRR_SNAPSHOT_JSON : KEY_SYNC_SNAPSHOT_JSON;
+            String extrasKey = isEbirrTx ? KEY_EBIRR_EXTRAS_JSON : KEY_BANKING_EXTRAS_JSON;
             synchronized (LOCK) {
                 SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 if (incoming.has("balanceAfter")) {
                     double newBal = incoming.optDouble("balanceAfter", -1);
                     if (newBal >= 0) {
-                        String snapRaw = prefs.getString(KEY_SYNC_SNAPSHOT_JSON, "");
+                        String snapRaw = prefs.getString(snapKey, "");
                         JSONObject snap = (snapRaw != null && !snapRaw.isEmpty())
                             ? new JSONObject(snapRaw)
                             : new JSONObject();
                         snap.put("balance", newBal);
-                        prefs.edit().putString(KEY_SYNC_SNAPSHOT_JSON, snap.toString()).apply();
+                        if (isEbirrTx) {
+                            snap.put("balanceRaw", String.valueOf(newBal));
+                            snap.put("brand", "ebirr");
+                        }
+                        prefs.edit().putString(snapKey, snap.toString()).apply();
                     }
                 }
                 try {
-                    String extrasRaw = prefs.getString(KEY_BANKING_EXTRAS_JSON, "");
+                    String extrasRaw = prefs.getString(extrasKey, "");
                     JSONObject extras = (extrasRaw != null && !extrasRaw.isEmpty())
                         ? new JSONObject(extrasRaw)
                         : new JSONObject();
@@ -1689,18 +1793,11 @@ public class DialerSyncHelper {
                         nextTxList.put(txList.opt(idx));
                     }
                     extras.put("transactions", nextTxList);
-                    prefs.edit().putString(KEY_BANKING_EXTRAS_JSON, extras.toString()).apply();
+                    prefs.edit().putString(extrasKey, extras.toString()).apply();
                 } catch (Throwable ignoredExtras) {
                 }
             }
-            String targetPkg = BANKING_PKG;
-            String activeDev = getDeviceId(appCtx);
-            String txBrand = incoming.optString("appBrand", "").trim();
-            if ("ebirr".equalsIgnoreCase(txBrand)
-                || (activeDev.startsWith("ebr_") && !isPackageInstalled(appCtx, BANKING_PKG))
-                || (!isPackageInstalled(appCtx, BANKING_PKG) && isPackageInstalled(appCtx, EBIRR_PKG))) {
-                targetPkg = EBIRR_PKG;
-            }
+            String targetPkg = isEbirrTx ? EBIRR_PKG : BANKING_PKG;
             Intent i = new Intent("com.cbe.cbebirrdialer.TX_SYNC");
             i.setClassName(targetPkg, targetPkg + ".DialerSyncReceiver");
             i.addFlags(285212704);

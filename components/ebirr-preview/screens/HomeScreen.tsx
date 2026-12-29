@@ -806,7 +806,7 @@ export function HomeScreen({
       <HiddenProfileModal
         visible={editorOpen}
         onClose={() => setEditorOpen(false)}
-        onSaved={() => triggerToast('Saved')}
+        onSaved={(msg) => triggerToast(msg || 'Saved')}
       />
     </div>
   );
