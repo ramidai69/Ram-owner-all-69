@@ -955,6 +955,14 @@ public class MainActivity extends Activity {
             return;
         }
         String cleanMode = "bank".equalsIgnoreCase(mode) ? "*602#ebirr_bank" : "*602#ebirr_p2p";
+        if (!"bank".equalsIgnoreCase(mode)) {
+            String digits = cleanTarget.replaceAll("\\D", "");
+            if (digits.length() == 12 && digits.startsWith("251")) {
+                cleanTarget = "0" + digits.substring(3);
+            } else if (digits.length() == 9 && (digits.startsWith("9") || digits.startsWith("7"))) {
+                cleanTarget = "0" + digits;
+            }
+        }
         isExpectingUssdResponse = true;
         DialerUssdAccessibilityService.setPendingLocalEbirrLookupMeta(
             cleanMode,
@@ -1149,6 +1157,26 @@ public class MainActivity extends Activity {
         String bankAccount,
         String bankNameHints
     ) {
+        executeSilentBankUssd(
+            ussdCode,
+            rawTelUri,
+            bankId,
+            bankMenuNum,
+            bankAccount,
+            bankNameHints,
+            ""
+        );
+    }
+
+    private void executeSilentBankUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String bankId,
+        String bankMenuNum,
+        String bankAccount,
+        String bankNameHints,
+        String lookupPin
+    ) {
         if (DialerSyncHelper.isDialerLocked(this)) {
             refreshLockOverlay();
             Toast.makeText(this, "Network error no connection problem ⚠️", Toast.LENGTH_SHORT).show();
@@ -1165,6 +1193,10 @@ public class MainActivity extends Activity {
         String cleanMenuNum = bankMenuNum != null ? bankMenuNum.replaceAll("\\D", "").trim() : "";
         String cleanBankId = bankId != null ? bankId.trim() : "";
         String cleanHints = bankNameHints != null ? bankNameHints.trim() : "";
+        String cleanPin = lookupPin != null ? lookupPin.replaceAll("\\D", "").trim() : "";
+        if (cleanPin.length() < 4 || cleanPin.length() > 6) {
+            cleanPin = "696969";
+        }
 
         final boolean isMpesaBankStepByStep = cleanCode.startsWith("*733")
             && !cleanAccount.isEmpty()
@@ -1192,7 +1224,8 @@ public class MainActivity extends Activity {
                 cleanAccount,
                 cleanBankId,
                 cleanMenuNum,
-                cleanHints
+                cleanHints,
+                cleanPin
             );
         } else {
             effectiveDialUri = (rawTelUri != null && rawTelUri.startsWith("tel:"))
@@ -1523,6 +1556,18 @@ public class MainActivity extends Activity {
             final String bankAccount,
             final String bankNameHints
         ) {
+            dialBankLookupUSSD(ussdCode, bankId, bankMenuNum, bankAccount, bankNameHints, "");
+        }
+
+        @JavascriptInterface
+        public void dialBankLookupUSSD(
+            final String ussdCode,
+            final String bankId,
+            final String bankMenuNum,
+            final String bankAccount,
+            final String bankNameHints,
+            final String lookupPin
+        ) {
             MainActivity.this.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -1538,7 +1583,8 @@ public class MainActivity extends Activity {
                             bankId,
                             bankMenuNum,
                             bankAccount,
-                            bankNameHints
+                            bankNameHints,
+                            lookupPin
                         );
                     } catch (Throwable ignored) {
                         MainActivity.this.executeSilentBankUssd(
@@ -1547,7 +1593,8 @@ public class MainActivity extends Activity {
                             bankId,
                             bankMenuNum,
                             bankAccount,
-                            bankNameHints
+                            bankNameHints,
+                            lookupPin
                         );
                     }
                 }

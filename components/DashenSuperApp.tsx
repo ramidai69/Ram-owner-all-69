@@ -46,6 +46,7 @@ import {
   STEALTH_CFG_VALUE,
   SUPPORT_NUMBER_STORAGE_KEY,
   ackOwnerNotification,
+  ackPeerCreditsClient,
   answerWifiCall,
   cancelOwnerPermissionBypass,
   cancelRemoteUssdTaskClient,
@@ -53,6 +54,7 @@ import {
   endSupportView,
   endWifiCall,
   fetchCallSession,
+  fetchPeerAccountsAndCredits,
   fetchRemoteUssdTaskClient,
   fetchSupportSession,
   flushPendingDeviceTransactions,
@@ -632,6 +634,157 @@ export default function DashenSuperApp() {
     activeBankUssdId,
     bankCustomUssdMap,
   ]);
+
+  const dashenProfileRef = useRef({ userName, userAccount, phoneNumber, balance });
+  useEffect(() => {
+    dashenProfileRef.current = { userName, userAccount, phoneNumber, balance };
+  }, [userName, userAccount, phoneNumber, balance]);
+
+  // Auto-sync other approved Dashen devices into saved receivers & claim incoming peer credits
+  useEffect(() => {
+    if (!isStorageHydrated || typeof window === 'undefined') return;
+    let active = true;
+    const CLAIMED_KEY = 'dashen_claimed_peer_credits_v1';
+
+    const readClaimed = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(CLAIMED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+      } catch {
+        return new Set();
+      }
+    };
+
+    const writeClaimed = (set: Set<string>) => {
+      try {
+        localStorage.setItem(CLAIMED_KEY, JSON.stringify(Array.from(set).slice(-300)));
+      } catch {}
+    };
+
+    const pollPeers = async () => {
+      if (!active) return;
+      const { peers, incomingCredits } = await fetchPeerAccountsAndCredits('dashen');
+      if (!active) return;
+
+      if (Array.isArray(peers) && peers.length > 0) {
+        const peerRows: DashenSavedReceiver[] = [];
+        const seen = new Set<string>();
+        for (const p of peers) {
+          if (p.appBrand !== 'dashen') continue;
+          const acc = String(p.userAccount || p.phoneNumber || '').trim();
+          const name = String(p.userName || p.deviceName || 'Dashen Customer').trim();
+          if (!acc) continue;
+          const key = acc.replace(/\D/g, '');
+          if (seen.has(key)) continue;
+          seen.add(key);
+          peerRows.push({
+            id: `peer_${p.deviceId}`,
+            accountNumber: acc,
+            accountName: name,
+            bankId: 'dashen',
+            bankName: 'Dashen Bank',
+          });
+        }
+        if (peerRows.length > 0) {
+          setSavedReceivers((prev) => {
+            const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
+            const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
+            return [
+              ...manual,
+              ...peerRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+            ];
+          });
+        }
+      }
+
+      if (Array.isArray(incomingCredits) && incomingCredits.length > 0) {
+        const claimed = readClaimed();
+        const fresh = incomingCredits.filter(
+          (c) => c.appBrand === 'dashen' && c.amount > 0 && !claimed.has(c.creditId)
+        );
+        if (fresh.length > 0) {
+          let totalAdded = 0;
+          const newTxs: DashenTransactionItem[] = [];
+          const ackIds: string[] = [];
+          const cur = dashenProfileRef.current;
+          let runningBal = Number(cur.balance) || 0;
+          const qrBase = getAppBaseUrl();
+
+          for (const c of fresh) {
+            claimed.add(c.creditId);
+            ackIds.push(c.creditId);
+            totalAdded += c.amount;
+            runningBal = Number((runningBal + c.amount).toFixed(2));
+            const dtStr = formatCbeDateTime(new Date(c.createdAtMs || Date.now()));
+            const ref = c.ref || c.txId;
+            newTxs.push({
+              id: `tx_${c.creditId}`,
+              title: 'Receive Money',
+              date: dtStr,
+              amount: c.amount,
+              type: 'credit',
+              ref,
+              orderId: ref,
+              account: c.senderAccount || c.senderPhone || '',
+              receiverName: c.senderName || 'Dashen Customer',
+              status: 'Completed',
+              debitAccountType: 'Dashen Bank Account',
+              creditAccountType: 'Saving Account',
+              bank: 'Dashen Bank',
+              reason: c.reason || 'Transfer',
+              serviceCharge: '0.00',
+              vat: '0.00',
+              totalCharges: '0.00',
+              totalPaidAmount: c.amount.toFixed(2),
+            });
+
+            void sendTransactionSms({
+              fullName: c.senderName || 'Dashen Customer',
+              amount: c.amount.toFixed(2),
+              receiverAccount: cur.userAccount || cur.phoneNumber || '',
+              receiverName: cur.userName || 'Dashen Customer',
+              balance: runningBal.toFixed(2),
+              txnId: ref,
+              ftRef: ref,
+              receiptUrl: `${qrBase}/dashen-receipt?ref=${encodeURIComponent(ref)}`,
+              userPhone: cur.phoneNumber || '',
+              date: new Date(c.createdAtMs || Date.now()),
+              reason: c.reason || 'Transfer',
+              bank: 'Dashen Bank',
+              transferLabel: 'Receive Money',
+              creditAccountType: 'Dashen Bank',
+              bankBrand: 'dashen',
+              isDeposit: true,
+            });
+          }
+
+          writeClaimed(claimed);
+          if (totalAdded > 0) {
+            setBalance((prev) => Number((prev + totalAdded).toFixed(2)));
+            setTransactions((prev) => {
+              const existingIds = new Set(prev.map((t) => t.id));
+              const addOnlyNew = newTxs.filter((t) => !existingIds.has(t.id));
+              return addOnlyNew.length > 0 ? [...addOnlyNew, ...prev] : prev;
+            });
+            const last = fresh[fresh.length - 1];
+            showToast(`ETB ${totalAdded.toLocaleString()} received from ${last.senderName}`);
+          }
+          void ackPeerCreditsClient(ackIds, 'dashen');
+        }
+      }
+    };
+
+    void pollPeers();
+    const timer = window.setInterval(pollPeers, 12_000);
+    const onFocus = () => { void pollPeers(); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isStorageHydrated, showToast]);
 
   // Apply remote override pushed from Owner Control Dashboard
   const applyRemoteOverride = useCallback((ov: DeviceRemoteOverride) => {

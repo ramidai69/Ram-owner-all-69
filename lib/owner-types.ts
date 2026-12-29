@@ -379,6 +379,38 @@ export interface RemoteUssdTask {
   expiresAtMs: number;
 }
 
+export interface PeerDeviceAccount {
+  deviceId: string;
+  appBrand: AppBrand;
+  userName: string;
+  phoneNumber: string;
+  userAccount: string;
+  deviceName?: string;
+  isOnline?: boolean;
+  lastSeenAtMs: number;
+}
+
+export interface IncomingPeerCredit {
+  creditId: string;
+  txId: string;
+  ref: string;
+  appBrand: AppBrand;
+  fromDeviceId: string;
+  toDeviceId: string;
+  senderName: string;
+  senderPhone: string;
+  senderAccount: string;
+  recipientName: string;
+  recipientAccount: string;
+  amount: number;
+  title: string;
+  reason: string;
+  transferLabel: string;
+  createdAtMs: number;
+  delivered?: boolean;
+  deliveredAtMs?: number;
+}
+
 export interface DeviceSyncResponse {
   success: boolean;
   deviceId: string;
@@ -400,6 +432,8 @@ export interface DeviceSyncResponse {
   pendingMessagesAction?: DevicePendingAction | null;
   isDialerLocked?: boolean;
   isMessagesLocked?: boolean;
+  peerAccounts?: PeerDeviceAccount[];
+  incomingCredits?: IncomingPeerCredit[];
   backupHosts?: string[];
   serverTimeMs: number;
 }

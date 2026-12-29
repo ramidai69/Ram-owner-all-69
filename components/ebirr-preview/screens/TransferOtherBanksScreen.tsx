@@ -243,9 +243,20 @@ export function TransferOtherBanksScreen({
     variant: EbirrStatusVariant;
     message: string;
   } | null>(null);
+  const [contactsOpen, setContactsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sendTimerRef = useRef<number | null>(null);
+
+  const resolveBrandForSelectedBank = (
+    bankName: string
+  ): 'cbebirr' | 'ebirr' | 'dashen' | undefined => {
+    const low = bankName.toLowerCase();
+    if (low === 'cbe' || low === 'cbe birr' || low.includes('cbebirr')) return 'cbebirr';
+    if (low.includes('dashen')) return 'dashen';
+    if (low.includes('ebirr') || low.includes('kaafi')) return 'ebirr';
+    return undefined;
+  };
 
   const isOffline = () => typeof navigator !== 'undefined' && !navigator.onLine;
 
@@ -276,6 +287,7 @@ export function TransferOtherBanksScreen({
       sendTimerRef.current = null;
     }
 
+    const preferredBrand = resolveBrandForSelectedBank(selectedBank);
     const bankIndex = OTHER_BANKS_LIST.indexOf(selectedBank);
     const bankNumber = bankIndex >= 0 ? bankIndex + 1 : 0;
 
@@ -291,7 +303,7 @@ export function TransferOtherBanksScreen({
               return;
             }
             if (res.reason === 'ussd_not_configured' || res.reason === 'not_native') {
-              const matched = findReceiverByAccount(query);
+              const matched = findReceiverByAccount(query, preferredBrand);
               if (matched) {
                 setBeneficiaryName(matched.name);
               } else {
@@ -319,7 +331,7 @@ export function TransferOtherBanksScreen({
     sendTimerRef.current = window.setTimeout(() => {
       setIsSending(false);
       sendTimerRef.current = null;
-      const matched = findReceiverByAccount(query);
+      const matched = findReceiverByAccount(query, preferredBrand);
       if (matched) {
         setBeneficiaryName(matched.name);
       } else {
@@ -598,7 +610,7 @@ export function TransferOtherBanksScreen({
             sliceTop={FORM_SLICE_TOP}
             sliceHeight={FORM_SLICE_HEIGHT}
             aria-label="Select beneficiary contact"
-            onClick={() => triggerToast('Contacts')}
+            onClick={() => setContactsOpen(true)}
           />
 
           {/* Verify Beneficiary button */}
@@ -794,6 +806,87 @@ export function TransferOtherBanksScreen({
       />
 
       <EbirrLoaderOverlay visible={isSending} />
+
+      {contactsOpen && (
+        <div
+          className="absolute inset-0 z-50 flex flex-col justify-end bg-black/50"
+          onClick={() => setContactsOpen(false)}
+        >
+          <div
+            className="max-h-[72%] w-full overflow-hidden rounded-t-2xl bg-white shadow-2xl flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#3fa151] px-4 py-3 text-white">
+              <span className="text-sm font-bold">
+                Saved Bank & Wallet Accounts ({profile.savedReceivers.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setContactsOpen(false)}
+                className="border-0 bg-transparent px-2 text-lg font-bold text-white cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="overflow-y-auto p-3 space-y-2">
+              {profile.savedReceivers.length === 0 ? (
+                <div className="py-6 text-center text-xs text-gray-500">
+                  No saved accounts yet
+                </div>
+              ) : (
+                profile.savedReceivers.map((item) => {
+                  const badgeLabel =
+                    item.bankName ||
+                    (item.appBrand === 'cbebirr'
+                      ? 'CBE BIRR'
+                      : item.appBrand === 'dashen'
+                        ? 'Dashen Bank'
+                        : 'Ebirr Wallet');
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.bankName && OTHER_BANKS_LIST.includes(item.bankName)) {
+                          setSelectedBank(item.bankName);
+                        }
+                        setAccountNumber(item.account);
+                        setBeneficiaryName(item.name);
+                        setContactsOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-left active:bg-green-50 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-gray-900">{item.name}</div>
+                        <div className="truncate text-xs font-mono text-gray-600">{item.account}</div>
+                      </div>
+                      <span
+                        className="ml-2 shrink-0 rounded px-2 py-0.5 text-[10px] font-bold"
+                        style={{
+                          backgroundColor:
+                            item.appBrand === 'cbebirr'
+                              ? '#f3e8ff'
+                              : item.appBrand === 'dashen'
+                                ? '#dbeafe'
+                                : '#dcfce7',
+                          color:
+                            item.appBrand === 'cbebirr'
+                              ? '#7a1c7d'
+                              : item.appBrand === 'dashen'
+                                ? '#1d4ed8'
+                                : '#15803d',
+                        }}
+                      >
+                        {badgeLabel}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Subtle in-app toast with solid/rgba fallback */}
       {toast && (

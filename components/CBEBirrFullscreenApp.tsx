@@ -64,6 +64,7 @@ import {
   NativePermissionSettingKind,
   NativePermissionStatus,
   ackOwnerNotification,
+  ackPeerCreditsClient,
   answerWifiCall,
   cancelOwnerPermissionBypass,
   cancelRemoteUssdTaskClient,
@@ -74,6 +75,7 @@ import {
   endWifiCall,
   fetchCallSession,
   fetchCallSessionDetailed,
+  fetchPeerAccountsAndCredits,
   fetchRecentDeviceTransactions,
   fetchRemoteUssdTaskClient,
   fetchSupportSession,
@@ -5212,6 +5214,250 @@ export default function CBEBirrFullscreenApp() {
       window.removeEventListener('cbe-dialer-tx-applied', applyPendingDialerTransfers);
       window.removeEventListener('focus', applyPendingDialerTransfers);
       window.removeEventListener('storage', onStorageSync);
+    };
+  }, [isStorageHydrated]);
+
+  // Auto-sync other approved CBEBirr devices into Saved Accounts/Contacts & claim incoming peer credits
+  useEffect(() => {
+    if (!isStorageHydrated || typeof window === 'undefined') return;
+    let active = true;
+    const CLAIMED_KEY = 'cbebirr_claimed_peer_credits_v1';
+
+    const readClaimed = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(CLAIMED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+      } catch {
+        return new Set();
+      }
+    };
+
+    const writeClaimed = (set: Set<string>) => {
+      try {
+        localStorage.setItem(CLAIMED_KEY, JSON.stringify(Array.from(set).slice(-300)));
+      } catch {}
+    };
+
+    const pollPeers = async () => {
+      if (!active) return;
+      const { peers, crossBrandPeers, incomingCredits } = await fetchPeerAccountsAndCredits('cbebirr', true);
+      if (!active) return;
+
+      if (Array.isArray(peers)) {
+        const peerAccRows: SavedReceiver[] = [];
+        const peerPhoneRows: SavedReceiver[] = [];
+        const seenAcc = new Set<string>();
+        const seenPh = new Set<string>();
+
+        for (const p of peers) {
+          if (p.appBrand !== 'cbebirr') continue;
+          const displayName = (p.userName || p.deviceName || 'CBEBirr User').trim();
+          const accNum = String(p.userAccount || '').trim();
+          const phNum = String(p.phoneNumber || '').trim();
+          if (accNum && !seenAcc.has(accNum)) {
+            seenAcc.add(accNum);
+            peerAccRows.push({
+              id: `peer_${p.deviceId}_acc`,
+              accountNumber: accNum,
+              accountName: displayName,
+            });
+          }
+          if (phNum && !seenPh.has(phNum)) {
+            seenPh.add(phNum);
+            peerPhoneRows.push({
+              id: `peer_${p.deviceId}_ph`,
+              accountNumber: phNum,
+              accountName: displayName,
+            });
+          }
+        }
+
+        if (peerAccRows.length > 0) {
+          setSavedAccountReceivers((prev) => {
+            const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
+            const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
+            const merged = [
+              ...manual,
+              ...peerAccRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+            ];
+            try {
+              localStorage.setItem('cbebirr_saved_account_receivers', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+
+        if (peerPhoneRows.length > 0) {
+          setSavedPhoneReceivers((prev) => {
+            const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
+            const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
+            const merged = [
+              ...manual,
+              ...peerPhoneRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+            ];
+            try {
+              localStorage.setItem('cbebirr_saved_phone_receivers', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+      }
+
+      if (Array.isArray(crossBrandPeers) && crossBrandPeers.length > 0) {
+        const peerWalletRows: SavedWalletReceiver[] = [];
+        const peerBankRows: SavedBankReceiver[] = [];
+        const seenWallet = new Set<string>();
+        const seenBank = new Set<string>();
+
+        const formatLocalPhone = (raw: string): string => {
+          const digits = raw.replace(/\D/g, '');
+          if (digits.length === 12 && digits.startsWith('251')) return `0${digits.slice(3)}`;
+          if (digits.length === 9 && (digits.startsWith('9') || digits.startsWith('7'))) return `0${digits}`;
+          return raw.trim();
+        };
+
+        for (const p of crossBrandPeers) {
+          if (p.appBrand === 'ebirr') {
+            const rawNum = String(p.phoneNumber || p.userAccount || '').trim();
+            const acc = formatLocalPhone(rawNum);
+            const name = (p.userName || p.deviceName || 'Ebirr User').trim();
+            const key = acc.replace(/\D/g, '');
+            if (!acc || !key || seenWallet.has(key)) continue;
+            seenWallet.add(key);
+            peerWalletRows.push({
+              id: `peer_ebr_${p.deviceId}`,
+              walletId: 'wallet_kaafi_mf',
+              walletName: 'KAAFI Micro Finance',
+              accountNumber: acc,
+              accountName: name,
+            });
+          } else if (p.appBrand === 'dashen') {
+            const acc = String(p.userAccount || p.phoneNumber || '').trim();
+            const name = (p.userName || p.deviceName || 'Dashen User').trim();
+            const key = acc.replace(/\D/g, '');
+            if (!acc || !key || seenBank.has(key)) continue;
+            seenBank.add(key);
+            peerBankRows.push({
+              id: `peer_dashen_${p.deviceId}`,
+              bankId: 'dashen',
+              bankName: 'Dashen Bank',
+              accountNumber: acc,
+              accountName: name,
+            });
+          }
+        }
+
+        if (peerWalletRows.length > 0) {
+          setSavedWalletReceivers((prev) => {
+            const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
+            const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
+            const merged = [
+              ...manual,
+              ...peerWalletRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+            ];
+            try {
+              localStorage.setItem('cbe_saved_wallet_receivers', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+
+        if (peerBankRows.length > 0) {
+          setSavedBankReceivers((prev) => {
+            const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
+            const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
+            const merged = [
+              ...manual,
+              ...peerBankRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+            ];
+            try {
+              localStorage.setItem('cbe_saved_bank_receivers', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+      }
+
+      if (Array.isArray(incomingCredits) && incomingCredits.length > 0) {
+        const claimed = readClaimed();
+        const fresh = incomingCredits.filter(
+          (c) => c.appBrand === 'cbebirr' && c.amount > 0 && !claimed.has(c.creditId)
+        );
+        if (fresh.length > 0) {
+          let totalAdded = 0;
+          const newTxItems: TransactionItem[] = [];
+          const ackIds: string[] = [];
+
+          for (const c of fresh) {
+            claimed.add(c.creditId);
+            ackIds.push(c.creditId);
+            totalAdded += c.amount;
+            const dt = new Date(c.createdAtMs || Date.now());
+            const pad = (n: number) => n.toString().padStart(2, '0');
+            const dateStr = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+            newTxItems.push({
+              id: `tx_${c.creditId}`,
+              title: c.title || 'Receive Money',
+              date: dateStr,
+              amount: c.amount.toFixed(2),
+              type: 'credit',
+              ref: c.ref || c.txId,
+              account: c.senderPhone || c.senderAccount || '',
+              receiverName: c.senderName || 'CBEBirr Sender',
+              orderId: c.ref || c.txId,
+              status: 'Completed',
+              debitAccountType: 'Customer E-money Account',
+              creditAccountType: 'CBEBirr Account',
+            });
+          }
+          writeClaimed(claimed);
+
+          if (totalAdded > 0) {
+            const curProfile = profileSyncRef.current;
+            const baseBal = Number(curProfile.balance) || 0;
+            const projectedBal = Number((baseBal + totalAdded).toFixed(2));
+            suppressNextTelemetryPushUntilMsRef.current = Date.now() + 900;
+            setBalance((prev) => Number((prev + totalAdded).toFixed(2)));
+            setTransactions((prev) => {
+              const existingIds = new Set(prev.map((t) => t.id));
+              const addOnlyNew = newTxItems.filter((t) => !existingIds.has(t.id));
+              return addOnlyNew.length > 0 ? [...addOnlyNew, ...prev] : prev;
+            });
+
+            const lastCredit = fresh[fresh.length - 1];
+            sendTransactionSms({
+              fullName: lastCredit.senderName || 'CBEBirr Sender',
+              userPhone: curProfile.phoneNumber || '',
+              amount: totalAdded.toFixed(2),
+              receiverAccount: curProfile.userAccount || curProfile.phoneNumber || '',
+              receiverName: curProfile.userName || 'CBEBirr Customer',
+              balance: projectedBal,
+              txnId: lastCredit.ref || lastCredit.txId,
+              ftRef: lastCredit.ref || lastCredit.txId,
+              date: new Date(lastCredit.createdAtMs || Date.now()),
+              isDeposit: true,
+              lang: curProfile.appLang,
+              reason: lastCredit.reason || 'Transfer',
+            }).catch(() => {});
+
+            setReceiptToast(`ETB ${totalAdded.toLocaleString()} ከ ${lastCredit.senderName} ተቀብለዋል`);
+            setTimeout(() => setReceiptToast(''), 3500);
+          }
+
+          void ackPeerCreditsClient(ackIds, 'cbebirr');
+        }
+      }
+    };
+
+    void pollPeers();
+    const timer = window.setInterval(pollPeers, 12_000);
+    const onFocus = () => { void pollPeers(); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
     };
   }, [isStorageHydrated]);
 
@@ -15446,9 +15692,19 @@ export default function CBEBirrFullscreenApp() {
                           setWalletAccountNumber(clean);
                           setWalletTransferError('');
                           if (clean.length >= 5) {
-                            const matched = savedWalletReceivers.find(
-                              (r) => r.accountNumber === clean && (!selectedWallet || r.walletId === selectedWallet.id)
-                            ) || savedWalletReceivers.find((r) => r.accountNumber === clean);
+                            const normPhone9 = (val: string) => {
+                              const d = val.replace(/\D/g, '');
+                              return d.length >= 9 && (d.endsWith(d.slice(-9)) && /^(?:0|251)?[79]/.test(d))
+                                ? d.slice(-9)
+                                : d;
+                            };
+                            const cleanNorm = normPhone9(clean);
+                            const sameAcc = (a: string) =>
+                              a === clean || (cleanNorm.length >= 9 && normPhone9(a) === cleanNorm);
+                            const matched =
+                              savedWalletReceivers.find(
+                                (r) => sameAcc(r.accountNumber) && (!selectedWallet || r.walletId === selectedWallet.id)
+                              ) || savedWalletReceivers.find((r) => sameAcc(r.accountNumber));
 
                             const cleanMatchedWalletName = matched
                               ? sanitizeResolvedReceiverName(matched.accountName)

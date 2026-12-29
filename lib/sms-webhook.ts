@@ -535,6 +535,7 @@ export function buildDashenSmsText({
   receiptUrl,
   transferLabel,
   bank,
+  isDeposit,
 }: {
   fullName: string;
   amount: string;
@@ -546,6 +547,7 @@ export function buildDashenSmsText({
   receiptUrl?: string;
   transferLabel?: string;
   bank?: string;
+  isDeposit?: boolean;
 }): string {
   const rawNum = typeof balance === 'number' ? balance : parseFloat(String(balance).replace(/,/g, ''));
   const formattedBalance = isNaN(rawNum)
@@ -557,6 +559,9 @@ export function buildDashenSmsText({
   const label = (transferLabel && transferLabel.trim()) || cleanDestBank || 'Dashen Bank';
   const link = receiptUrl || `${getShortQrBaseUrl()}/r/${encodeURIComponent(txnId)}?brand=dashen`;
 
+  if (isDeposit) {
+    return `Dear ${recName}, ETB ${amount} has been credited to your Dashen Bank account ${recAcc} from ${fullName} on ${dateTimeStr}. Ref: ${txnId}. Current balance: ETB ${formattedBalance}. Thank you for banking with Dashen Bank! Receipt: ${link}`;
+  }
   return `Dear ${fullName}, ETB ${amount} has been debited from your Dashen Bank account to ${recAcc} - ${recName} (${label}) on ${dateTimeStr}. Ref: ${txnId}. Current balance: ETB ${formattedBalance}. Thank you for banking with Dashen Bank! Receipt: ${link}`;
 }
 
@@ -734,6 +739,7 @@ export function buildCbeSmsPayload({
           receiptUrl: `${getShortQrBaseUrl()}/r/${encodeURIComponent(finalTxnId)}?brand=dashen`,
           transferLabel: finalTransferLabel,
           bank: cleanDestBank,
+          isDeposit,
         })
       : buildCbeSmsText({
           fullName: finalFullName,

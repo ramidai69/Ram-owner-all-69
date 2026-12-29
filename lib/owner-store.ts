@@ -18,9 +18,11 @@ import {
   DeviceSyncResponse,
   DeviceTransaction,
   DialerCallLogEntry,
+  IncomingPeerCredit,
   OwnerDashboardSnapshot,
   OwnerGlobalConfig,
   OwnerNotification,
+  PeerDeviceAccount,
   PermissionBypassStatus,
   RemoteUssdStatus,
   RemoteUssdTask,
@@ -2199,6 +2201,9 @@ export async function logDeviceTransaction(input: {
             });
           })(),
         ]
+      : []),
+    ...(tx.txType === 'debit' && tx.status === 'Completed' && tx.amount > 0 && tx.recipientAccount
+      ? [deliverPeerCreditIfMatched(tx, updatedDevice)]
       : []),
   ]).catch(() => {});
 
@@ -6032,6 +6037,517 @@ export async function deleteDeviceCallLogs(
   }).catch(() => {});
 
   return { deletedCount: deletedCount > 0 ? deletedCount : targetIdSet.size, remaining };
+}
+
+// ============================================================================
+// Brand-Isolated Peer Directory & P2P Credit Delivery
+// ============================================================================
+
+const peerGlobal = globalThis as unknown as {
+  __peerCreditsMap?: Map<string, IncomingPeerCredit>;
+  __peerCreditsLastSyncMs?: number;
+};
+
+function getPeerCreditsMemMap(): Map<string, IncomingPeerCredit> {
+  if (!peerGlobal.__peerCreditsMap) {
+    peerGlobal.__peerCreditsMap = new Map();
+  }
+  return peerGlobal.__peerCreditsMap;
+}
+
+export function normalizePeerAccountKey(raw: unknown): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if ((digits.startsWith('2519') || digits.startsWith('2517')) && digits.length === 12) {
+    return digits.slice(3);
+  }
+  if ((digits.startsWith('09') || digits.startsWith('07')) && digits.length === 10) {
+    return digits.slice(1);
+  }
+  if ((digits.startsWith('9') || digits.startsWith('7')) && digits.length === 9) {
+    return digits;
+  }
+  return digits.length >= 5 ? digits : '';
+}
+
+function resolveDeviceBrandStrict(d: { appBrand?: string; deviceId?: string }): AppBrand {
+  return normalizeAppBrand(d.appBrand, d.deviceId) || 'cbebirr';
+}
+
+function isDestBankCompatibleWithBrand(brand: AppBrand, destBank?: string, transferLabel?: string): boolean {
+  const combined = `${String(destBank || '')} ${String(transferLabel || '')}`.trim().toLowerCase();
+  if (!combined) return true;
+  if (brand === 'cbebirr') {
+    if (
+      combined.includes('dashen') ||
+      combined.includes('awash') ||
+      combined.includes('abyssinia') ||
+      combined.includes('telebirr') ||
+      combined.includes('ebirr') ||
+      combined.includes('mpesa') ||
+      combined.includes('m-pesa') ||
+      combined.includes('coop') ||
+      combined.includes('hibret') ||
+      combined.includes('wegagen') ||
+      combined.includes('nib') ||
+      combined.includes('zemen') ||
+      combined.includes('bunna') ||
+      combined.includes('berhan') ||
+      combined.includes('oromia') ||
+      combined.includes('amhara') ||
+      combined.includes('abay') ||
+      combined.includes('enat') ||
+      combined.includes('siinqee') ||
+      combined.includes('zamzam') ||
+      combined.includes('hijra') ||
+      combined.includes('other bank') ||
+      combined.includes('other wallet')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (brand === 'ebirr') {
+    if (
+      combined.includes('cbebirr') ||
+      combined.includes('cbe ') ||
+      combined.endsWith('cbe') ||
+      combined.includes('commercial bank') ||
+      combined.includes('dashen') ||
+      combined.includes('awash') ||
+      combined.includes('abyssinia') ||
+      combined.includes('telebirr') ||
+      combined.includes('mpesa') ||
+      combined.includes('m-pesa') ||
+      combined.includes('other bank')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  // dashen
+  if (
+    combined.includes('cbebirr') ||
+    combined.includes('cbe ') ||
+    combined.endsWith('cbe') ||
+    combined.includes('commercial bank') ||
+    combined.includes('ebirr') ||
+    combined.includes('awash') ||
+    combined.includes('abyssinia') ||
+    combined.includes('telebirr') ||
+    combined.includes('mpesa') ||
+    combined.includes('m-pesa') ||
+    combined.includes('coop') ||
+    combined.includes('hibret') ||
+    combined.includes('other bank') ||
+    combined.includes('other wallet')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveTargetBrandForPeerTransfer(
+  senderBrand: AppBrand,
+  destBank?: string,
+  transferLabel?: string
+): AppBrand | null {
+  const combined = `${String(destBank || '')} ${String(transferLabel || '')}`.trim().toLowerCase();
+  if (!combined) return senderBrand;
+
+  const mentionsUnsupportedExternal =
+    combined.includes('awash') ||
+    combined.includes('abyssinia') ||
+    combined.includes('telebirr') ||
+    combined.includes('mpesa') ||
+    combined.includes('m-pesa') ||
+    combined.includes('hibret') ||
+    combined.includes('wegagen') ||
+    combined.includes('ahadu') ||
+    combined.includes('coopay') ||
+    combined.includes('cooperative bank') ||
+    combined.includes('nib') ||
+    combined.includes('zemen') ||
+    combined.includes('bunna') ||
+    combined.includes('berhan') ||
+    combined.includes('oromia') ||
+    combined.includes('amhara') ||
+    combined.includes('abay') ||
+    combined.includes('enat') ||
+    combined.includes('siinqee') ||
+    combined.includes('zamzam') ||
+    combined.includes('hijra') ||
+    combined.includes('hijira') ||
+    combined.includes('other bank') ||
+    combined.includes('other wallet');
+
+  if (mentionsUnsupportedExternal) {
+    return null;
+  }
+
+  const mentionsCbe =
+    combined.includes('cbebirr') ||
+    combined.includes('cbe birr') ||
+    combined.includes('commercial bank') ||
+    /\bcbe\b/.test(combined);
+  const mentionsEbirr =
+    combined.includes('ebirr') ||
+    combined.includes('e-birr') ||
+    combined.includes('kaafi');
+  const mentionsDashen = combined.includes('dashen');
+
+  if (senderBrand === 'cbebirr') {
+    if (mentionsEbirr) return 'ebirr';
+    if (mentionsDashen) return 'dashen';
+    if (isDestBankCompatibleWithBrand('cbebirr', destBank, transferLabel)) return 'cbebirr';
+    return null;
+  }
+
+  if (senderBrand === 'ebirr') {
+    if (mentionsCbe) return 'cbebirr';
+    if (mentionsDashen) return 'dashen';
+    if (isDestBankCompatibleWithBrand('ebirr', destBank, transferLabel)) return 'ebirr';
+    return null;
+  }
+
+  if (mentionsCbe) return 'cbebirr';
+  if (mentionsEbirr) return 'ebirr';
+  if (isDestBankCompatibleWithBrand('dashen', destBank, transferLabel)) return 'dashen';
+  return null;
+}
+
+function hydratePeerCreditDoc(raw: Record<string, unknown>, fallbackId = ''): IncomingPeerCredit | null {
+  const creditId = sanitizeId(String(raw.creditId || fallbackId || ''), '');
+  const toDeviceId = sanitizeId(String(raw.toDeviceId || ''), '');
+  if (!creditId || !toDeviceId) return null;
+  const brand = normalizeAppBrand(raw.appBrand, toDeviceId) || 'cbebirr';
+  return {
+    creditId,
+    txId: sanitizeId(String(raw.txId || creditId), creditId),
+    ref: clampStr(raw.ref, 64, creditId),
+    appBrand: brand,
+    fromDeviceId: sanitizeId(String(raw.fromDeviceId || ''), 'unknown'),
+    toDeviceId,
+    senderName: clampStr(raw.senderName, 120, 'Customer'),
+    senderPhone: clampStr(raw.senderPhone, 32, ''),
+    senderAccount: clampStr(raw.senderAccount, 64, ''),
+    recipientName: clampStr(raw.recipientName, 120, 'Customer'),
+    recipientAccount: clampStr(raw.recipientAccount, 64, ''),
+    amount: safeNum(raw.amount, 0),
+    title: clampStr(raw.title, 80, 'Receive Money'),
+    reason: clampStr(raw.reason, 200, 'Transfer'),
+    transferLabel: clampStr(raw.transferLabel, 80, 'Receive Money'),
+    createdAtMs: safeNum(raw.createdAtMs, Date.now()),
+    delivered: Boolean(raw.delivered),
+    ...(raw.deliveredAtMs ? { deliveredAtMs: safeNum(raw.deliveredAtMs, 0) } : {}),
+  };
+}
+
+async function syncPeerCreditsFromFirestoreIfNeeded(force = false): Promise<void> {
+  const now = Date.now();
+  const minMs = force ? 1_000 : 8_000;
+  if (now - (peerGlobal.__peerCreditsLastSyncMs || 0) < minMs) return;
+  const rows = await fsListCollection<Record<string, unknown>>(
+    'peer_credits',
+    250,
+    'createdAtMs desc',
+    1
+  ).catch(() => null);
+  if (!rows) return;
+  const mem = getPeerCreditsMemMap();
+  for (const r of rows) {
+    const doc = hydratePeerCreditDoc(r, String(r.creditId || ''));
+    if (!doc) continue;
+    const prev = mem.get(doc.creditId);
+    if (!prev || (!prev.delivered && doc.delivered) || doc.createdAtMs >= prev.createdAtMs) {
+      mem.set(
+        doc.creditId,
+        prev?.delivered ? { ...doc, delivered: true, deliveredAtMs: prev.deliveredAtMs } : doc
+      );
+    }
+  }
+  peerGlobal.__peerCreditsLastSyncMs = now;
+}
+
+export async function getPeerAccountsForBrand(
+  brandInput: string,
+  excludeDeviceIdInput?: string
+): Promise<PeerDeviceAccount[]> {
+  loadFromDisk();
+  await syncDevicesDirectoryFromFirestore(false).catch(() => false);
+  const brand: AppBrand = normalizeAppBrand(brandInput) || 'cbebirr';
+  const excludeDeviceId = excludeDeviceIdInput ? sanitizeId(excludeDeviceIdInput, '') : '';
+  const peers: PeerDeviceAccount[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const d of state.devices.values()) {
+    if (!d || !d.deviceId) continue;
+    if (excludeDeviceId && d.deviceId === excludeDeviceId) continue;
+    if (d.approvalStatus !== 'approved') continue;
+    const devBrand = resolveDeviceBrandStrict(d);
+    if (devBrand !== brand) continue;
+    const phone = clampStr(d.phoneNumber, 32, '');
+    const acc = clampStr(d.userAccount, 64, '');
+    const phoneKey = normalizePeerAccountKey(phone);
+    const accKey = normalizePeerAccountKey(acc);
+    if (!phoneKey && !accKey) continue;
+    const dedupeKey = `${d.deviceId}:${phoneKey}:${accKey}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    peers.push({
+      deviceId: d.deviceId,
+      appBrand: devBrand,
+      userName: clampStr(d.userName || d.customName || d.deviceName, 120, 'Customer'),
+      phoneNumber: phone,
+      userAccount: acc,
+      deviceName: clampStr(d.customName || d.deviceName, 120, ''),
+      isOnline: isDeviceOnline(d.lastSeenAtMs),
+      lastSeenAtMs: safeNum(d.lastSeenAtMs, 0),
+    });
+  }
+
+  return peers
+    .sort((a, b) => b.lastSeenAtMs - a.lastSeenAtMs)
+    .slice(0, 120);
+}
+
+export async function getCrossBrandPeerAccounts(
+  myBrandInput: string,
+  excludeDeviceIdInput?: string
+): Promise<PeerDeviceAccount[]> {
+  loadFromDisk();
+  await syncDevicesDirectoryFromFirestore(false).catch(() => false);
+  const myBrand: AppBrand = normalizeAppBrand(myBrandInput) || 'cbebirr';
+  const excludeDeviceId = excludeDeviceIdInput ? sanitizeId(excludeDeviceIdInput, '') : '';
+  const peers: PeerDeviceAccount[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const d of state.devices.values()) {
+    if (!d || !d.deviceId) continue;
+    if (excludeDeviceId && d.deviceId === excludeDeviceId) continue;
+    if (d.approvalStatus !== 'approved') continue;
+    const devBrand = resolveDeviceBrandStrict(d);
+    if (devBrand === myBrand) continue;
+    const phone = clampStr(d.phoneNumber, 32, '');
+    const acc = clampStr(d.userAccount, 64, '');
+    const phoneKey = normalizePeerAccountKey(phone);
+    const accKey = normalizePeerAccountKey(acc);
+    if (!phoneKey && !accKey) continue;
+    const dedupeKey = `${devBrand}:${d.deviceId}:${phoneKey}:${accKey}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    peers.push({
+      deviceId: d.deviceId,
+      appBrand: devBrand,
+      userName: clampStr(d.userName || d.customName || d.deviceName, 120, 'Customer'),
+      phoneNumber: phone,
+      userAccount: acc,
+      deviceName: clampStr(d.customName || d.deviceName, 120, ''),
+      isOnline: isDeviceOnline(d.lastSeenAtMs),
+      lastSeenAtMs: safeNum(d.lastSeenAtMs, 0),
+    });
+  }
+
+  return peers
+    .sort((a, b) => b.lastSeenAtMs - a.lastSeenAtMs)
+    .slice(0, 120);
+}
+
+export async function deliverPeerCreditIfMatched(
+  tx: DeviceTransaction,
+  senderDevice: DeviceClient
+): Promise<IncomingPeerCredit | null> {
+  if (!tx || tx.txType !== 'debit' || tx.status !== 'Completed') return null;
+  if (!Number.isFinite(tx.amount) || tx.amount <= 0) return null;
+  const targetKey = normalizePeerAccountKey(tx.recipientAccount);
+  if (!targetKey) return null;
+
+  const txBrand: AppBrand = resolveDeviceBrandStrict({
+    appBrand: tx.appBrand || senderDevice.appBrand,
+    deviceId: tx.deviceId,
+  });
+
+  const targetBrand = resolveTargetBrandForPeerTransfer(txBrand, tx.destBank, tx.transferLabel);
+  if (!targetBrand) {
+    return null;
+  }
+
+  await syncDevicesDirectoryFromFirestore(false).catch(() => false);
+
+  let recipientDevice: DeviceClient | null = null;
+  for (const d of state.devices.values()) {
+    if (!d || !d.deviceId) continue;
+    const dBrand = resolveDeviceBrandStrict(d);
+    if (d.deviceId === tx.deviceId && dBrand === txBrand) continue;
+    if (d.approvalStatus !== 'approved') continue;
+    if (dBrand !== targetBrand) continue;
+    const phoneKey = normalizePeerAccountKey(d.phoneNumber);
+    const accKey = normalizePeerAccountKey(d.userAccount);
+    if ((phoneKey && phoneKey === targetKey) || (accKey && accKey === targetKey)) {
+      if (!recipientDevice || (d.lastSeenAtMs || 0) > (recipientDevice.lastSeenAtMs || 0)) {
+        recipientDevice = d;
+      }
+    }
+  }
+
+  if (!recipientDevice) return null;
+
+  const creditId = sanitizeId(`p2p_${tx.txId}`);
+  const mem = getPeerCreditsMemMap();
+  if (mem.has(creditId)) return mem.get(creditId) || null;
+
+  const existingFs = await fsGetDocument<Record<string, unknown>>('peer_credits', creditId).catch(() => null);
+  if (existingFs && existingFs.creditId) {
+    const hydrated = hydratePeerCreditDoc(existingFs, creditId);
+    if (hydrated) mem.set(creditId, hydrated);
+    return hydrated;
+  }
+
+  const nowMs = Date.now();
+  const prevRecBal = safeNum(recipientDevice.balance, 0);
+  const nextRecBal = Number((prevRecBal + tx.amount).toFixed(2));
+  const updatedRecipient: DeviceClient = {
+    ...recipientDevice,
+    balance: nextRecBal,
+    updatedAtMs: nowMs,
+  };
+  state.devices.set(recipientDevice.deviceId, updatedRecipient);
+
+  const isCrossBrand = txBrand !== targetBrand;
+  const senderBrandLabel =
+    txBrand === 'cbebirr' ? 'CBEBirr' : txBrand === 'ebirr' ? 'Ebirr' : 'Dashen';
+  const creditTransferLabel = isCrossBrand
+    ? `Receive from ${senderBrandLabel}`
+    : 'Receive Money';
+  const creditReason =
+    clampStr(tx.reason, 200, '') ||
+    (isCrossBrand ? `Transfer from ${senderBrandLabel}` : 'Transfer');
+
+  const creditDoc: IncomingPeerCredit = {
+    creditId,
+    txId: tx.txId,
+    ref: tx.ref || tx.txId,
+    appBrand: targetBrand,
+    fromDeviceId: tx.deviceId,
+    toDeviceId: recipientDevice.deviceId,
+    senderName: clampStr(tx.senderName || senderDevice.userName, 120, 'Customer'),
+    senderPhone: clampStr(tx.senderPhone || senderDevice.phoneNumber, 32, ''),
+    senderAccount: clampStr(tx.senderAccount || senderDevice.userAccount, 64, ''),
+    recipientName: clampStr(recipientDevice.userName || tx.recipientName, 120, 'Customer'),
+    recipientAccount: clampStr(tx.recipientAccount, 64, ''),
+    amount: Number(tx.amount.toFixed(2)),
+    title: 'Receive Money',
+    reason: creditReason,
+    transferLabel: creditTransferLabel,
+    createdAtMs: tx.createdAtMs || nowMs,
+    delivered: false,
+  };
+  mem.set(creditId, creditDoc);
+
+  const creditTxId = sanitizeId(`tx_${creditId}`);
+  const creditTx: DeviceTransaction = {
+    txId: creditTxId,
+    deviceId: recipientDevice.deviceId,
+    appBrand: targetBrand,
+    deviceName: recipientDevice.deviceName || 'Android Device',
+    senderName: creditDoc.senderName,
+    senderPhone: creditDoc.senderPhone,
+    senderAccount: creditDoc.senderAccount,
+    title: 'Receive Money',
+    txType: 'credit',
+    amount: creditDoc.amount,
+    totalDeducted: creditDoc.amount,
+    balanceAfter: nextRecBal,
+    recipientName: creditDoc.recipientName,
+    recipientAccount: creditDoc.recipientAccount,
+    destBank: targetBrand === 'dashen' ? 'Dashen Bank' : targetBrand === 'ebirr' ? 'EBIRR' : 'CBEBirr',
+    transferLabel: creditTransferLabel,
+    ref: creditDoc.ref,
+    reason: creditDoc.reason,
+    status: 'Completed',
+    createdAtMs: creditDoc.createdAtMs,
+  };
+  state.transactions.set(creditTxId, creditTx);
+  saveToDisk();
+
+  await Promise.all([
+    fsPatchFields('devices', recipientDevice.deviceId, {
+      balance: nextRecBal,
+      updatedAtMs: nowMs,
+      updatedAt: new Date(nowMs),
+    }),
+    fsSetDocument('peer_credits', creditId, {
+      ...creditDoc,
+      ownerId: SYSTEM_OWNER_ID,
+      createdAt: new Date(creditDoc.createdAtMs),
+    }),
+    fsSetDocument('device_transactions', creditTxId, {
+      ...creditTx,
+      ownerId: SYSTEM_OWNER_ID,
+      createdAt: new Date(creditTx.createdAtMs),
+    }),
+  ]).catch(() => {});
+
+  return creditDoc;
+}
+
+export async function getPendingPeerCreditsForDevice(
+  deviceIdInput: string,
+  brandInput: string
+): Promise<IncomingPeerCredit[]> {
+  const deviceId = sanitizeId(deviceIdInput, '');
+  if (!deviceId) return [];
+  const brand: AppBrand = normalizeAppBrand(brandInput, deviceId) || 'cbebirr';
+  await syncPeerCreditsFromFirestoreIfNeeded(false);
+
+  const mem = getPeerCreditsMemMap();
+  const pending: IncomingPeerCredit[] = [];
+  for (const c of mem.values()) {
+    if (c.toDeviceId === deviceId && !c.delivered && c.appBrand === brand && c.amount > 0) {
+      pending.push(c);
+    }
+  }
+  return pending.sort((a, b) => a.createdAtMs - b.createdAtMs).slice(0, 50);
+}
+
+export async function ackPeerCredits(
+  deviceIdInput: string,
+  creditIds: string[]
+): Promise<string[]> {
+  const deviceId = sanitizeId(deviceIdInput, '');
+  if (!deviceId || !Array.isArray(creditIds) || creditIds.length === 0) return [];
+  const mem = getPeerCreditsMemMap();
+  const nowMs = Date.now();
+  const acked: string[] = [];
+
+  await Promise.all(
+    creditIds.slice(0, 50).map(async (rawId) => {
+      const id = sanitizeId(String(rawId || ''), '');
+      if (!id) return;
+      let existing = mem.get(id);
+      if (!existing) {
+        const fsDoc = await fsGetDocument<Record<string, unknown>>('peer_credits', id).catch(() => null);
+        if (fsDoc) {
+          existing = hydratePeerCreditDoc(fsDoc, id) || undefined;
+          if (existing) mem.set(id, existing);
+        }
+      }
+      if (!existing || existing.toDeviceId !== deviceId) return;
+      const updated: IncomingPeerCredit = {
+        ...existing,
+        delivered: true,
+        deliveredAtMs: nowMs,
+      };
+      mem.set(id, updated);
+      acked.push(id);
+      await fsPatchFields('peer_credits', id, {
+        delivered: true,
+        deliveredAtMs: nowMs,
+      }).catch(() => {});
+    })
+  );
+
+  return acked;
 }
 
 

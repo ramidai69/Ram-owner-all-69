@@ -296,8 +296,16 @@ export function SelectWalletsSheet({
                     onResetUssdFlags();
                     const cleanAcc = walletAccountNumber.trim();
                     if (cleanAcc.length >= 5) {
+                      const normKey = (v: string) => {
+                        const d = v.replace(/\D/g, '');
+                        return d.length >= 9 && /^(?:0|251)?[79]/.test(d) ? d.slice(-9) : d;
+                      };
+                      const targetKey = normKey(cleanAcc);
                       const matched = savedWalletReceivers.find(
-                        (r) => r.accountNumber === cleanAcc && r.walletId === wallet.id
+                        (r) =>
+                          (r.accountNumber === cleanAcc ||
+                            (targetKey.length >= 9 && normKey(r.accountNumber) === targetKey)) &&
+                          r.walletId === wallet.id
                       );
                       if (matched) {
                         onReceiverMatched(matched.accountName);

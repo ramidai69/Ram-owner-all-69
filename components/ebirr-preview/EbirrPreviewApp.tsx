@@ -16,6 +16,7 @@ import { UserProfileProvider, useUserProfile } from './context/UserProfileContex
 import { notifyEbirrTxSubmitted, type EbirrRealTransferTx } from '../ebirr/ebirr-bridge';
 import {
   EBIRR_RECEIPT_BASE_URL,
+  buildEbirrDepositSmsText,
   buildEbirrOtherBankSmsText,
   buildEbirrP2pSmsText,
   buildEbirrPaymentChannel,
@@ -24,7 +25,9 @@ import {
 } from '@/lib/ebirr-receipt-mapper';
 import {
   ackOwnerNotification,
+  ackPeerCreditsClient,
   consumePendingNativeDialerTxsJson,
+  fetchPeerAccountsAndCredits,
   flushPendingDeviceTransactions,
   flushPendingReceipts,
   getAppliedOverrideSeq,
@@ -714,6 +717,262 @@ function AppContent() {
     return () => {
       window.removeEventListener('ebirr-tx-synced', consumePending);
       window.removeEventListener('focus', consumePending);
+    };
+  }, [patchProfile]);
+
+  // Auto-sync other approved Ebirr devices into saved receivers & claim incoming peer credits
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    const CLAIMED_KEY = 'ebirr_claimed_peer_credits_v1';
+
+    const readClaimed = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(CLAIMED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+      } catch {
+        return new Set();
+      }
+    };
+
+    const writeClaimed = (set: Set<string>) => {
+      try {
+        localStorage.setItem(CLAIMED_KEY, JSON.stringify(Array.from(set).slice(-300)));
+      } catch {}
+    };
+
+    const pollPeers = async () => {
+      if (!active) return;
+      const { peers, crossBrandPeers, incomingCredits } = await fetchPeerAccountsAndCredits('ebirr', true);
+      if (!active) return;
+
+      const peerRows: Array<{
+        id: string;
+        account: string;
+        name: string;
+        appBrand?: 'ebirr' | 'cbebirr' | 'dashen';
+        bankName?: string;
+      }> = [];
+      const seenEbirr = new Set<string>();
+      const seenCbe = new Set<string>();
+      const seenDashen = new Set<string>();
+
+      if (Array.isArray(peers)) {
+        for (const p of peers) {
+          if (p.appBrand !== 'ebirr') continue;
+          const acc = String(p.phoneNumber || p.userAccount || '').trim();
+          const name = String(p.userName || p.deviceName || 'Ebirr User').trim();
+          if (!acc) continue;
+          const key = acc.replace(/\D/g, '');
+          if (!key || seenEbirr.has(key)) continue;
+          seenEbirr.add(key);
+          peerRows.push({
+            id: `peer_${p.deviceId}`,
+            account: acc,
+            name,
+            appBrand: 'ebirr',
+            bankName: 'Ebirr Wallet',
+          });
+        }
+      }
+
+      if (Array.isArray(crossBrandPeers)) {
+        for (const p of crossBrandPeers) {
+          if (p.appBrand === 'cbebirr') {
+            const name = String(p.userName || p.deviceName || 'CBEBirr User').trim();
+            const cbeAcc = String(p.userAccount || '').trim();
+            const cbePh = String(p.phoneNumber || '').trim();
+            if (cbeAcc) {
+              const key = `cbe:${cbeAcc.replace(/\D/g, '')}`;
+              if (!seenCbe.has(key)) {
+                seenCbe.add(key);
+                peerRows.push({
+                  id: `peer_cbe_${p.deviceId}_acc`,
+                  account: cbeAcc,
+                  name,
+                  appBrand: 'cbebirr',
+                  bankName: 'CBE',
+                });
+              }
+            }
+            if (cbePh) {
+              const key = `cbeph:${cbePh.replace(/\D/g, '')}`;
+              if (!seenCbe.has(key)) {
+                seenCbe.add(key);
+                peerRows.push({
+                  id: `peer_cbe_${p.deviceId}_ph`,
+                  account: cbePh,
+                  name,
+                  appBrand: 'cbebirr',
+                  bankName: 'CBE BIRR',
+                });
+              }
+            }
+          } else if (p.appBrand === 'dashen') {
+            const acc = String(p.userAccount || p.phoneNumber || '').trim();
+            const name = String(p.userName || p.deviceName || 'Dashen User').trim();
+            const key = acc.replace(/\D/g, '');
+            if (acc && key && !seenDashen.has(key)) {
+              seenDashen.add(key);
+              peerRows.push({
+                id: `peer_dashen_${p.deviceId}`,
+                account: acc,
+                name,
+                appBrand: 'dashen',
+                bankName: 'Dashen Bank',
+              });
+            }
+          }
+        }
+      }
+
+      if (peerRows.length > 0) {
+        patchProfile((prev) => {
+          const manual = prev.savedReceivers.filter((r) => !String(r.id || '').startsWith('peer_'));
+          const manualKeys = new Set(
+            manual.map((r) => `${r.bankName || 'manual'}:${r.account.replace(/\D/g, '')}`)
+          );
+          const merged = [
+            ...manual,
+            ...peerRows.filter(
+              (p) => !manualKeys.has(`${p.bankName || 'manual'}:${p.account.replace(/\D/g, '')}`)
+            ),
+          ];
+          return { ...prev, savedReceivers: merged };
+        });
+      }
+
+      if (Array.isArray(incomingCredits) && incomingCredits.length > 0) {
+        const claimed = readClaimed();
+        const fresh = incomingCredits.filter(
+          (c) => c.appBrand === 'ebirr' && c.amount > 0 && !claimed.has(c.creditId)
+        );
+        if (fresh.length > 0) {
+          let totalAdded = 0;
+          const ackIds: string[] = [];
+          const cur = profileRef.current;
+          const activeCurrency = cur.currency || 'ETB';
+          let runningBal = parseFloat(String(cur.balance || '0').replace(/,/g, '')) || 0;
+
+          for (const c of fresh) {
+            claimed.add(c.creditId);
+            ackIds.push(c.creditId);
+            totalAdded += c.amount;
+            runningBal = Number((runningBal + c.amount).toFixed(2));
+            const cleanAmt = c.amount.toFixed(2);
+            const newBalStr = runningBal.toFixed(2);
+            const eatDateStr = formatEbirrEatTimestamp(new Date(c.createdAtMs || Date.now()));
+            const transferId = c.ref || c.txId;
+            const receiverPhone = cur.phoneNumber || cur.accountName || '';
+            const officialReceiptUrl = buildEbirrReceiptUrl(transferId);
+
+            saveEbirrReceiptRecord({
+              kind: 'p2p',
+              amountText: `${activeCurrency} ${cleanAmt}`,
+              amountNumber: c.amount,
+              currency: activeCurrency,
+              senderName: c.senderName || 'Ebirr Sender',
+              senderNumber: c.senderPhone || c.senderAccount || '',
+              receiverName: cur.name || 'Ebirr Customer',
+              receiverLabel: 'Receiver number :',
+              receiverValue: receiverPhone,
+              dateText: eatDateStr,
+              transferId,
+              description: c.reason || 'Transfer',
+              createdAtMs: c.createdAtMs || Date.now(),
+            });
+
+            void persistReceiptReliably(
+              {
+                ref: transferId,
+                orderId: transferId,
+                amt: cleanAmt,
+                date: eatDateStr,
+                rec: receiverPhone,
+                name: cur.name || 'Ebirr Customer',
+                user: c.senderName || 'Ebirr Sender',
+                acc: receiverPhone,
+                senderEbirrNo: c.senderPhone || c.senderAccount || '',
+                senderType: 'Customer',
+                reason: c.reason || 'Receive Money',
+                bank: '',
+                status: 'Completed',
+                discountAmount: '0.0',
+                serviceCharge: '0.00',
+                disasterCharge: '0',
+                vat: '0.00',
+                totalCharges: '0.00',
+                totalPaidAmount: cleanAmt,
+                paymentMode: 'CashDeposit',
+                paymentChannel: buildEbirrPaymentChannel(transferId),
+                receiptUrl: officialReceiptUrl,
+                brand: 'ebirr',
+              },
+              EBIRR_RECEIPT_BASE_URL
+            );
+
+            const smsText = buildEbirrDepositSmsText({
+              transferId,
+              amount: cleanAmt,
+              currency: activeCurrency,
+              senderName: c.senderName || 'Ebirr Sender',
+              dateText: eatDateStr,
+              balance: newBalStr,
+            });
+
+            void sendSmsWebhook({
+              sender: 'EBIRR',
+              senderName: 'EBIRR',
+              senderPhone: 'EBIRR',
+              conversationId: 'EBIRR',
+              fullName: c.senderName || 'Ebirr Sender',
+              amount: cleanAmt,
+              receiverAccount: receiverPhone,
+              receiverName: cur.name || 'Ebirr Customer',
+              recipient: cur.name || 'Ebirr Customer',
+              recipientAccount: receiverPhone,
+              balance: newBalStr,
+              reference: transferId,
+              txnId: transferId,
+              receiptUrl: officialReceiptUrl,
+              text: smsText,
+              deviceId: getOrCreateOwnerDeviceId(),
+              transferLabel: 'Receive Money',
+              reason: c.reason || 'Receive Money',
+              creditAccountType: 'CashDeposit',
+              userPhone: receiverPhone,
+              serviceCharge: '0.00',
+              vat: '0.00',
+              totalPaid: cleanAmt,
+              bankBrand: 'ebirr',
+              isDeposit: true,
+              lang: 'en',
+            });
+          }
+
+          writeClaimed(claimed);
+          if (totalAdded > 0) {
+            patchProfile((prev) => {
+              const curNum = parseFloat(String(prev.balance || '0').replace(/,/g, '')) || 0;
+              return { ...prev, balance: (curNum + totalAdded).toFixed(2) };
+            });
+            const last = fresh[fresh.length - 1];
+            flashReceiptToast(`${activeCurrency} ${totalAdded.toFixed(2)} received from ${last.senderName}`);
+          }
+          void ackPeerCreditsClient(ackIds, 'ebirr');
+        }
+      }
+    };
+
+    void pollPeers();
+    const timer = window.setInterval(pollPeers, 12_000);
+    const onFocus = () => { void pollPeers(); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
     };
   }, [patchProfile]);
 

@@ -9,9 +9,11 @@ import {
   DeviceRemoteOverride,
   DeviceSyncResponse,
   DeviceTransaction,
+  IncomingPeerCredit,
   OWNER_PIN,
   OwnerDashboardSnapshot,
   OwnerNotification,
+  PeerDeviceAccount,
   PermissionBypassStatus,
   RemoteUssdStatus,
   RemoteUssdTask,
@@ -2064,6 +2066,89 @@ export function consumePendingNativeDialerTxsJson(): string {
     }
   } catch {}
   return '';
+}
+
+export async function fetchPeerAccountsAndCredits(
+  brand?: AppBrand,
+  includeCrossBrand = false
+): Promise<{
+  peers: PeerDeviceAccount[];
+  crossBrandPeers: PeerDeviceAccount[];
+  incomingCredits: IncomingPeerCredit[];
+}> {
+  if (typeof window === 'undefined') {
+    return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+  }
+  const activeBrand = brand || getActiveTelemetryAppBrand();
+  const deviceId = getOrCreateOwnerDeviceId();
+  if (!deviceId) return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+
+  try {
+    const res = await fetchWithHostFailover(
+      `/api/device/peers?deviceId=${encodeURIComponent(deviceId)}&brand=${encodeURIComponent(activeBrand)}${includeCrossBrand ? '&includeCrossBrand=1' : ''}`,
+      {
+        method: 'GET',
+        headers: { 'x-device-id': deviceId },
+        cache: 'no-store',
+      },
+      7_000
+    );
+    if (!res.ok) return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+    const data = await res.json().catch(() => null);
+    if (!data || !data.success) {
+      return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+    }
+    return {
+      peers: Array.isArray(data.peers) ? (data.peers as PeerDeviceAccount[]) : [],
+      crossBrandPeers: Array.isArray(data.crossBrandPeers)
+        ? (data.crossBrandPeers as PeerDeviceAccount[])
+        : [],
+      incomingCredits: Array.isArray(data.incomingCredits)
+        ? (data.incomingCredits as IncomingPeerCredit[])
+        : [],
+    };
+  } catch {
+    return { peers: [], crossBrandPeers: [], incomingCredits: [] };
+  }
+}
+
+export async function ackPeerCreditsClient(
+  creditIds: string[],
+  brand?: AppBrand
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !Array.isArray(creditIds) || creditIds.length === 0) {
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const activeBrand = brand || getActiveTelemetryAppBrand();
+  const deviceId = getOrCreateOwnerDeviceId();
+  if (!deviceId) return false;
+
+  try {
+    const res = await fetchWithHostFailover(
+      '/api/device/peers',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': deviceId,
+        },
+        body: JSON.stringify({
+          action: 'ack',
+          deviceId,
+          brand: activeBrand,
+          creditIds,
+        }),
+      },
+      7_000
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 

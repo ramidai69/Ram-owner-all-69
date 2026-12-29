@@ -12,6 +12,8 @@ export interface SavedReceiver {
   id: string;
   account: string;
   name: string;
+  appBrand?: 'ebirr' | 'cbebirr' | 'dashen';
+  bankName?: string;
 }
 
 export interface UserProfile {
@@ -53,6 +55,12 @@ function normalizeReceivers(raw: unknown): SavedReceiver[] {
       id: typeof obj.id === 'string' && obj.id ? obj.id : `${Date.now()}-${list.length}`,
       account,
       name,
+      ...(obj.appBrand === 'ebirr' || obj.appBrand === 'cbebirr' || obj.appBrand === 'dashen'
+        ? { appBrand: obj.appBrand }
+        : {}),
+      ...(typeof obj.bankName === 'string' && obj.bankName.trim()
+        ? { bankName: obj.bankName.trim() }
+        : {}),
     });
   }
   return list;
@@ -122,7 +130,10 @@ interface UserProfileContextValue {
   updateProfile: (next: UserProfile) => void;
   patchProfile: (updater: Partial<UserProfile> | ((prev: UserProfile) => UserProfile)) => void;
   updateEmail: (email: string) => void;
-  findReceiverByAccount: (accountOrPhone: string) => SavedReceiver | undefined;
+  findReceiverByAccount: (
+    accountOrPhone: string,
+    preferredBrand?: 'ebirr' | 'cbebirr' | 'dashen'
+  ) => SavedReceiver | undefined;
   resetProfile: () => void;
 }
 
@@ -186,7 +197,10 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
       updateEmail: (email: string) => {
         setProfile((prev) => ({ ...prev, email: email.trim() }));
       },
-      findReceiverByAccount: (accountOrPhone: string) => {
+      findReceiverByAccount: (
+        accountOrPhone: string,
+        preferredBrand?: 'ebirr' | 'cbebirr' | 'dashen'
+      ) => {
         const queryRaw = accountOrPhone.trim();
         if (!queryRaw) return undefined;
         const clean = (s: string) => s.replace(/[\s\-()]/g, '').toLowerCase();
@@ -196,21 +210,34 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
           (d.length === 10 && (d.startsWith('09') || d.startsWith('07'))) ||
           (d.length === 12 && (d.startsWith('2519') || d.startsWith('2517')));
 
-        const queryClean = clean(queryRaw);
-        // 1. Exact match (handles bank accounts, Agent IDs, Merchant IDs, and phones)
-        const exact = profile.savedReceivers.find((r) => clean(r.account) === queryClean);
-        if (exact) return exact;
+        const searchPool = (pool: SavedReceiver[]): SavedReceiver | undefined => {
+          const queryClean = clean(queryRaw);
+          const exact = pool.find((r) => clean(r.account) === queryClean);
+          if (exact) return exact;
 
-        // 2. Fallback: match Ethiopian phone numbers regardless of 0 / +251 prefix
-        const queryDigits = digitsOnly(queryRaw);
-        if (isEthioPhone(queryDigits)) {
-          const queryTail = normalizePhoneOrAccountKey(queryDigits);
-          return profile.savedReceivers.find((r) => {
-            const entryDigits = digitsOnly(r.account);
-            return isEthioPhone(entryDigits) && normalizePhoneOrAccountKey(entryDigits) === queryTail;
-          });
+          const queryDigits = digitsOnly(queryRaw);
+          if (isEthioPhone(queryDigits)) {
+            const queryTail = normalizePhoneOrAccountKey(queryDigits);
+            return pool.find((r) => {
+              const entryDigits = digitsOnly(r.account);
+              return isEthioPhone(entryDigits) && normalizePhoneOrAccountKey(entryDigits) === queryTail;
+            });
+          }
+          return undefined;
+        };
+
+        if (preferredBrand) {
+          const matchingBrand = profile.savedReceivers.filter(
+            (r) => r.appBrand === preferredBrand
+          );
+          const hit = searchPool(matchingBrand);
+          if (hit) return hit;
+
+          const manualOnly = profile.savedReceivers.filter((r) => !r.appBrand);
+          return searchPool(manualOnly);
         }
-        return undefined;
+
+        return searchPool(profile.savedReceivers);
       },
       resetProfile: () => {
         setProfile(DEFAULT_USER_PROFILE);
