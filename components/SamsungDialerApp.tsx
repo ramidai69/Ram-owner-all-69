@@ -51,10 +51,12 @@ import {
   savePhoneThemeSelection,
 } from '@/lib/phoneThemes';
 import {
+  CbeStatementTxInput,
   buildOfficialReceiptUrl,
   generateCbeDlTxnId,
   generateCbeFtRef,
   getShortQrBaseUrl,
+  sendCbeMiniStatementSms,
   sendTransactionSms,
 } from '@/lib/sms-webhook';
 import { CallSession, getOwnerApiBaseUrl } from '@/lib/owner-types';
@@ -300,6 +302,14 @@ type UssdStage =
   | 'till_amount'
   | 'till_pin'
   | 'till_confirm'
+  | 'my_acc_menu'
+  | 'my_acc_balance_pin'
+  | 'my_acc_stmt_pin'
+  | 'my_acc_pin_old'
+  | 'my_acc_pin_new'
+  | 'my_acc_pin_confirm'
+  | 'my_acc_lang'
+  | 'my_acc_secret_word'
   | 'ebirr_service'
   | 'ebirr_pin'
   | 'ebirr_menu'
@@ -769,6 +779,7 @@ export default function SamsungDialerApp() {
     Array<{
       id?: string;
       ref?: string;
+      orderId?: string;
       title?: string;
       date?: string;
       amount?: string | number;
@@ -776,6 +787,12 @@ export default function SamsungDialerApp() {
       receiverName?: string;
       account?: string;
       bank?: string;
+      reason?: string;
+      creditAccountType?: string;
+      serviceCharge?: string | number;
+      vat?: string | number;
+      totalCharges?: string | number;
+      totalPaidAmount?: string | number;
       balanceAfter?: number;
     }>
   >([]);
@@ -1335,8 +1352,8 @@ export default function SamsungDialerApp() {
                 localStorage.setItem('cbebirr_saved_wallet_receivers', JSON.stringify(extras.savedWalletReceivers));
               }
               if (Array.isArray(extras.transactions)) {
-                setRecentTransactions(extras.transactions.slice(0, 40));
-                localStorage.setItem('cbebirr_transactions', JSON.stringify(extras.transactions.slice(0, 40)));
+                setRecentTransactions(extras.transactions.slice(0, 500));
+                localStorage.setItem('cbebirr_transactions', JSON.stringify(extras.transactions.slice(0, 500)));
               }
             } catch {}
           }
@@ -1427,7 +1444,7 @@ export default function SamsungDialerApp() {
       const sTx = localStorage.getItem('cbebirr_transactions');
       if (sTx) {
         const txs = JSON.parse(sTx);
-        if (Array.isArray(txs)) setRecentTransactions(txs.slice(0, 40));
+        if (Array.isArray(txs)) setRecentTransactions(txs.slice(0, 500));
       }
       const sAccRecs = localStorage.getItem('cbebirr_saved_account_receivers');
       if (sAccRecs && sAccRecs !== lastAccRecsRawRef.current) {
@@ -1601,7 +1618,7 @@ export default function SamsungDialerApp() {
             }),
             cache: 'no-store',
           }).catch(() => null),
-          fetchRecentDeviceTransactions(resolvedDeviceId, 20).catch(() => []),
+          fetchRecentDeviceTransactions(resolvedDeviceId, 500).catch(() => []),
           shouldUploadLogs
             ? fetch(`${baseUrl}/api/device/logs`, {
                 method: 'POST',
@@ -1746,9 +1763,15 @@ export default function SamsungDialerApp() {
           const mappedRemote = remoteTxs.map((rtx) => {
             const d = rtx.createdAtMs ? new Date(rtx.createdAtMs) : new Date();
             const keyRef = rtx.ref || rtx.txId;
+            const amtVal = Number(rtx.amount ?? 0);
+            const totalVal = Number(rtx.totalDeducted ?? amtVal);
+            const extraFee = Math.max(0, totalVal - amtVal);
+            const scVal = extraFee > 0 ? +(extraFee / 1.15).toFixed(2) : 0;
+            const vatVal = extraFee > 0 ? +(extraFee - scVal).toFixed(2) : 0;
             return {
               id: rtx.txId || keyRef,
               ref: keyRef,
+              orderId: keyRef,
               title: rtx.title || 'Send Money',
               date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
               amount: String(rtx.amount ?? 0),
@@ -1756,6 +1779,12 @@ export default function SamsungDialerApp() {
               account: rtx.recipientAccount || '',
               receiverName: rtx.recipientName || '',
               bank: rtx.destBank,
+              reason: rtx.reason || 'Transfer',
+              creditAccountType: rtx.destBank ? 'CBE Bank Account' : 'CBEBirr Account',
+              serviceCharge: scVal.toFixed(2),
+              vat: vatVal.toFixed(2),
+              totalCharges: extraFee.toFixed(2),
+              totalPaidAmount: totalVal.toFixed(2),
               balanceAfter: rtx.balanceAfter,
             };
           });
@@ -1768,7 +1797,7 @@ export default function SamsungDialerApp() {
               if (key) seen.add(key);
               merged.push(item);
             }
-            const trimmed = merged.slice(0, 40);
+            const trimmed = merged.slice(0, 500);
             try {
               localStorage.setItem('cbebirr_transactions', JSON.stringify(trimmed));
             } catch {}
@@ -3718,7 +3747,12 @@ export default function SamsungDialerApp() {
           const savedLang = localStorage.getItem('cbe_app_lang');
           if (savedLang === 'am') activeAppLang = 'am';
         } catch {}
-        const newBal = Math.max(0, Number((balance - amt).toFixed(2)));
+        const hasIpsFee = mode === 'bank' || mode === 'wallet';
+        const ipsServiceCharge = hasIpsFee ? Math.max(0.005, +(amt * 0.005).toFixed(5)) : 0;
+        const ipsVat = hasIpsFee ? +(ipsServiceCharge * 0.15).toFixed(5) : 0;
+        const ipsTotalCharges = hasIpsFee ? +(ipsServiceCharge + ipsVat).toFixed(3) : 0;
+        const totalDeductedAmt = hasIpsFee ? +(amt + ipsServiceCharge + ipsVat).toFixed(2) : amt;
+        const newBal = Math.max(0, Number((balance - totalDeductedAmt).toFixed(2)));
         const bridge = getDialerBridge();
         let activeDeviceId = pairedDeviceId || '';
         try {
@@ -3816,16 +3850,16 @@ export default function SamsungDialerApp() {
           status: 'Completed',
           debitAccountType: 'Customer E-money Account',
           creditAccountType: creditType,
-          serviceCharge: '0.00',
-          vat: '0.00',
-          totalCharges: '0.00',
-          totalPaidAmount: amt.toFixed(2),
+          serviceCharge: ipsServiceCharge > 0 ? ipsServiceCharge.toString() : '0.00',
+          vat: ipsVat > 0 ? ipsVat.toString() : '0.00',
+          totalCharges: ipsTotalCharges > 0 ? ipsTotalCharges.toString() : '0.00',
+          totalPaidAmount: totalDeductedAmt.toFixed(2),
           balanceAfter: newBal,
           dialerMode: mode,
         };
 
         setBalance(newBal);
-        setRecentTransactions((prev) => [txObj, ...prev].slice(0, 40));
+        setRecentTransactions((prev) => [txObj, ...prev].slice(0, 500));
         try {
           localStorage.setItem('cbebirr_user_balance', String(newBal));
           const prevTxRaw = localStorage.getItem('cbebirr_transactions');
@@ -3919,10 +3953,10 @@ export default function SamsungDialerApp() {
           creditAccountType: txObj.creditAccountType,
           status: 'Completed',
           orderId: ftRef,
-          serviceCharge: '0.00',
-          vat: '0.00',
-          totalCharges: '0.00',
-          totalPaidAmount: amt.toFixed(2),
+          serviceCharge: ipsServiceCharge > 0 ? ipsServiceCharge.toString() : '0.00',
+          vat: ipsVat > 0 ? ipsVat.toString() : '0.00',
+          totalCharges: ipsTotalCharges > 0 ? ipsTotalCharges.toString() : '0.00',
+          totalPaidAmount: totalDeductedAmt.toFixed(2),
         };
         const storedReceiptPayload = {
           ref: ftRef,
@@ -3937,10 +3971,10 @@ export default function SamsungDialerApp() {
           bank: bankName,
           creditAccountType: txObj.creditAccountType,
           status: 'Completed',
-          serviceCharge: '0.00',
-          vat: '0.00',
-          totalCharges: '0.00',
-          totalPaidAmount: amt.toFixed(2),
+          serviceCharge: ipsServiceCharge > 0 ? ipsServiceCharge.toString() : '0.00',
+          vat: ipsVat > 0 ? ipsVat.toString() : '0.00',
+          totalCharges: ipsTotalCharges > 0 ? ipsTotalCharges.toString() : '0.00',
+          totalPaidAmount: totalDeductedAmt.toFixed(2),
         };
         try {
           const receiptJson = JSON.stringify(storedReceiptPayload);
@@ -3967,9 +4001,9 @@ export default function SamsungDialerApp() {
             isoDate,
             txObj.reason,
             bankName,
-            undefined,
-            undefined,
-            amt.toFixed(2)
+            ipsServiceCharge > 0 ? ipsServiceCharge.toString() : undefined,
+            ipsVat > 0 ? ipsVat.toString() : undefined,
+            totalDeductedAmt.toFixed(2)
           );
           void sendTransactionSms({
             deviceId: activeDeviceId,
@@ -3987,6 +4021,9 @@ export default function SamsungDialerApp() {
             bank: bankName,
             transferLabel: bankName || (mode === 'airtime' ? 'Airtime' : mode === 'till' ? 'Till' : 'CBEBirr'),
             creditAccountType: txObj.creditAccountType,
+            serviceCharge: ipsServiceCharge > 0 ? ipsServiceCharge.toFixed(2) : undefined,
+            vat: ipsVat > 0 ? ipsVat.toFixed(2) : undefined,
+            totalPaid: totalDeductedAmt.toFixed(2),
             lang: activeAppLang,
           }).catch(() => {});
         } catch {}
@@ -4006,7 +4043,7 @@ export default function SamsungDialerApp() {
           title: txTitle,
           txType: 'debit',
           amount: amt,
-          totalDeducted: amt,
+          totalDeducted: totalDeductedAmt,
           balanceAfter: newBal,
           recipientName: activeReceiverName,
           recipientAccount: target,
@@ -4079,9 +4116,9 @@ export default function SamsungDialerApp() {
             receiverName: '',
             pinEntered: '',
             message:
-              'እንኳን ወደ CBE Birr በደህና መጡ (# ቀጣይ)\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት ለመሙላት\n4 እቃ',
+              'CBE Birr\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት\n4 እቃ ለመግዛት\n5 የክፍያ አገልግሎት\n6 My Acc',
             okOnly: false,
-            inputType: 'text',
+            inputType: 'number',
           });
           setUssdStage('menu');
         }, 420);
@@ -4265,7 +4302,7 @@ export default function SamsungDialerApp() {
           return;
         }
 
-        if (parts[0] === '4') {
+        if (parts[0] === '4' || parts[0] === '5') {
           setUssdInput('');
           setUssdDraft({
             mode: 'till',
@@ -4281,6 +4318,52 @@ export default function SamsungDialerApp() {
           return;
         }
 
+        if (parts[0] === '6') {
+          void loadBankingState();
+          setUssdInput('');
+          if (parts[1] === '1') {
+            setUssdDraft({
+              mode: 'menu',
+              target: 'balance',
+              amount: '',
+              receiverName: '',
+              pinEntered: '',
+              message: 'የሚስጥር ቁጥር ያስገቡ',
+              okOnly: false,
+              inputType: 'number',
+            });
+            setUssdStage('my_acc_balance_pin');
+            return;
+          }
+          if (parts[1] === '2') {
+            setUssdDraft({
+              mode: 'menu',
+              target: 'statement',
+              amount: '',
+              receiverName: '',
+              pinEntered: '',
+              message: 'የሚስጥር ቁጥር ያስገቡ',
+              okOnly: false,
+              inputType: 'number',
+            });
+            setUssdStage('my_acc_stmt_pin');
+            return;
+          }
+          setUssdDraft({
+            mode: 'menu',
+            target: '',
+            amount: '',
+            receiverName: '',
+            pinEntered: '',
+            message:
+              'ይምረጡ\n1 ቀሪ ሂሳብ\n2 የሂሳብ ዝርዝር\n3 የሚስጥር ቁጥር ለመቀየር\n4 ቋንቋ ለመቀየር\n5 የሚስጥር ቃል ለመቀየር\n6',
+            okOnly: false,
+            inputType: 'number',
+          });
+          setUssdStage('my_acc_menu');
+          return;
+        }
+
         setUssdInput('');
         setUssdDraft({
           mode: 'menu',
@@ -4289,9 +4372,9 @@ export default function SamsungDialerApp() {
           receiverName: '',
           pinEntered: '',
           message:
-            'እንኳን ወደ CBE Birr በደህና መጡ (# ቀጣይ)\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት ለመሙላት\n4 እቃ',
+            'CBE Birr\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት\n4 እቃ ለመግዛት\n5 የክፍያ አገልግሎት\n6 My Acc',
           okOnly: false,
-          inputType: 'text',
+          inputType: 'number',
         });
         setUssdStage('menu');
         return;
@@ -5511,7 +5594,7 @@ export default function SamsungDialerApp() {
           inputType: 'number',
         });
         setUssdStage('airtime_mno');
-      } else if (val === '4') {
+      } else if (val === '4' || val === '5') {
         setUssdDraft({
           mode: 'till',
           target: '',
@@ -5523,6 +5606,20 @@ export default function SamsungDialerApp() {
           inputType: 'number',
         });
         setUssdStage('till_number');
+      } else if (val === '6') {
+        void loadBankingState();
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message:
+            'ይምረጡ\n1 ቀሪ ሂሳብ\n2 የሂሳብ ዝርዝር\n3 የሚስጥር ቁጥር ለመቀየር\n4 ቋንቋ ለመቀየር\n5 የሚስጥር ቃል ለመቀየር\n6',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_menu');
       } else if (val === '#') {
         setUssdDraft({
           mode: 'menu',
@@ -5530,7 +5627,7 @@ export default function SamsungDialerApp() {
           amount: '',
           receiverName: '',
           pinEntered: '',
-          message: '5 ክፍያ ለመፈጸም\n6 ወደ CBE አካውንት\n7 የእኔ ሂሳብ\n8 ሌላ ዋሌት (Telebirr / M-PESA)\n0 ተመለስ',
+          message: '5 የክፍያ አገልግሎት\n6 My Acc\n7 የእኔ ሂሳብ\n8 ሌላ ዋሌት (Telebirr / M-PESA)\n0 ተመለስ',
           okOnly: false,
           inputType: 'number',
         });
@@ -5542,7 +5639,7 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'menu_p2') {
-      if (val === '0') {
+      if (val === '0' || val === '*') {
         setUssdDraft({
           mode: 'menu',
           target: '',
@@ -5550,9 +5647,9 @@ export default function SamsungDialerApp() {
           receiverName: '',
           pinEntered: '',
           message:
-            'እንኳን ወደ CBE Birr በደህና መጡ (# ቀጣይ)\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት ለመሙላት\n4 እቃ',
+            'CBE Birr\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት\n4 እቃ ለመግዛት\n5 የክፍያ አገልግሎት\n6 My Acc',
           okOnly: false,
-          inputType: 'text',
+          inputType: 'number',
         });
         setUssdStage('menu');
       } else if (val === '5') {
@@ -5568,47 +5665,31 @@ export default function SamsungDialerApp() {
         });
         setUssdStage('till_number');
       } else if (val === '6') {
+        void loadBankingState();
         setUssdDraft({
-          mode: 'cbe',
+          mode: 'menu',
           target: '',
           amount: '',
           receiverName: '',
           pinEntered: '',
-          message: 'Enter CBE Bank Account',
+          message:
+            'ይምረጡ\n1 ቀሪ ሂሳብ\n2 የሂሳብ ዝርዝር\n3 የሚስጥር ቁጥር ለመቀየር\n4 ቋንቋ ለመቀየር\n5 የሚስጥር ቃል ለመቀየር\n6',
           okOnly: false,
           inputType: 'number',
         });
-        setUssdStage('cbe_account');
+        setUssdStage('my_acc_menu');
       } else if (val === '7') {
-        let liveBal = balance;
-        let liveAcc = userAccount || phoneNumber || 'Active';
-        try {
-          const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
-          if (rawNative) {
-            const parsed = JSON.parse(rawNative);
-            if (parsed.syncSnapshotJson) {
-              const snap = JSON.parse(String(parsed.syncSnapshotJson));
-              const isEbirrSnap =
-                String(snap.brand || '').toLowerCase() === 'ebirr' ||
-                (String(parsed.deviceId || '').startsWith('ebr_') && !snap.bankUssdProfilesJson && !snap.ussdProfilesJson);
-              if (!isEbirrSnap) {
-                if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
-                  liveBal = snap.balance;
-                  setBalance(snap.balance);
-                  localStorage.setItem('cbebirr_user_balance', String(snap.balance));
-                }
-                if (snap.userAccount || snap.phoneNumber) {
-                  liveAcc = String(snap.userAccount || snap.phoneNumber);
-                }
-              }
-            }
-          }
-        } catch {}
-        showUssdAlert(
-          `የእርስዎ CBE Birr ቀሪ ሂሳብ: ${liveBal.toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-          })} ብር\nAccount: ${liveAcc}`
-        );
+        setUssdDraft({
+          mode: 'menu',
+          target: 'balance',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'የሚስጥር ቁጥር ያስገቡ',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_balance_pin');
       } else if (val === '8') {
         setUssdDraft({
           mode: 'wallet',
@@ -5624,6 +5705,329 @@ export default function SamsungDialerApp() {
       } else {
         showUssdAlert('Invalid input!');
       }
+      return;
+    }
+
+    // ---- Option 6: My Acc (App PIN & App Transaction History Only) ----
+    if (ussdStage === 'my_acc_menu') {
+      if (val === '0' || val === '*') {
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message:
+            'CBE Birr\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት\n4 እቃ ለመግዛት\n5 የክፍያ አገልግሎት\n6 My Acc',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('menu');
+      } else if (val === '1') {
+        setUssdDraft({
+          mode: 'menu',
+          target: 'balance',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'የሚስጥር ቁጥር ያስገቡ',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_balance_pin');
+      } else if (val === '2') {
+        setUssdDraft({
+          mode: 'menu',
+          target: 'statement',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'የሚስጥር ቁጥር ያስገቡ',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_stmt_pin');
+      } else if (val === '3') {
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'የድሮ የሚስጥር ቁጥር ያስገቡ',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_pin_old');
+      } else if (val === '4') {
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'ቋንቋ ይምረጡ\n1 English\n2 አማርኛ',
+          okOnly: false,
+          inputType: 'number',
+        });
+        setUssdStage('my_acc_lang');
+      } else if (val === '5') {
+        setUssdDraft({
+          mode: 'menu',
+          target: '',
+          amount: '',
+          receiverName: '',
+          pinEntered: '',
+          message: 'አዲስ የሚስጥር ቃል ያስገቡ',
+          okOnly: false,
+          inputType: 'text',
+        });
+        setUssdStage('my_acc_secret_word');
+      } else {
+        showUssdAlert('Invalid input!');
+      }
+      return;
+    }
+
+    if (ussdStage === 'my_acc_balance_pin') {
+      const activeAppPin = (userPin || '6969').trim();
+      if (val !== activeAppPin) {
+        showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
+        return;
+      }
+      let liveBal = balance;
+      let liveAcc = userAccount || phoneNumber || 'Active';
+      try {
+        const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          if (parsed.syncSnapshotJson) {
+            const snap = JSON.parse(String(parsed.syncSnapshotJson));
+            const isEbirrSnap =
+              String(snap.brand || '').toLowerCase() === 'ebirr' ||
+              (String(parsed.deviceId || '').startsWith('ebr_') && !snap.bankUssdProfilesJson && !snap.ussdProfilesJson);
+            if (!isEbirrSnap) {
+              if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
+                liveBal = snap.balance;
+                setBalance(snap.balance);
+                localStorage.setItem('cbebirr_user_balance', String(snap.balance));
+              }
+              if (snap.userAccount || snap.phoneNumber) {
+                liveAcc = String(snap.userAccount || snap.phoneNumber);
+              }
+            }
+          }
+        }
+      } catch {}
+      showUssdAlert(
+        `የእርስዎ CBE Birr ቀሪ ሂሳብ: ${liveBal.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+        })} ብር\nAccount: ${liveAcc}`
+      );
+      return;
+    }
+
+    if (ussdStage === 'my_acc_stmt_pin') {
+      const activeAppPin = (userPin || '6969').trim();
+      if (val !== activeAppPin) {
+        showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
+        return;
+      }
+      setUssdStage('running');
+      setUssdInput('');
+
+      void (async () => {
+        try {
+          getDialerBridge()?.syncBankingState?.();
+        } catch {}
+
+        let activeDeviceId = pairedDeviceId || '';
+        let liveBal = balance;
+        let liveName = userName || 'CBEBirr Customer';
+        let livePhone = phoneNumber || '';
+        let liveLang: 'en' | 'am' = appLang === 'am' ? 'am' : 'en';
+        const txPool: CbeStatementTxInput[] = [];
+
+        const pushList = (arr: unknown) => {
+          if (!Array.isArray(arr)) return;
+          for (const item of arr) {
+            if (item && typeof item === 'object') {
+              txPool.push(item as CbeStatementTxInput);
+            }
+          }
+        };
+
+        pushList(recentTransactions);
+
+        try {
+          const sTxRaw = localStorage.getItem('cbebirr_transactions');
+          if (sTxRaw) pushList(JSON.parse(sTxRaw));
+          const savedLang = localStorage.getItem('cbe_app_lang');
+          if (savedLang === 'am') liveLang = 'am';
+        } catch {}
+
+        try {
+          const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+          if (rawNative) {
+            const parsed = JSON.parse(rawNative);
+            if (parsed.deviceId && isValidScopedDeviceId(String(parsed.deviceId))) {
+              activeDeviceId = String(parsed.deviceId).trim();
+            }
+            if (parsed.syncSnapshotJson) {
+              const snap = JSON.parse(String(parsed.syncSnapshotJson));
+              const isEbirrSnap =
+                String(snap.brand || '').toLowerCase() === 'ebirr' ||
+                (String(parsed.deviceId || '').startsWith('ebr_') && !snap.bankUssdProfilesJson && !snap.ussdProfilesJson);
+              if (!isEbirrSnap) {
+                if (typeof snap.balance === 'number' && Number.isFinite(snap.balance)) liveBal = snap.balance;
+                if (snap.userName) liveName = String(snap.userName);
+                if (snap.phoneNumber) livePhone = String(snap.phoneNumber);
+                if (snap.appLang === 'am') liveLang = 'am';
+              }
+            }
+            if (parsed.bankingExtrasJson) {
+              const extras = JSON.parse(String(parsed.bankingExtrasJson));
+              pushList(extras?.transactions);
+            }
+          }
+        } catch {}
+
+        if (!isValidScopedDeviceId(activeDeviceId)) {
+          activeDeviceId = getOrCreateOwnerDeviceId();
+        }
+
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          try {
+            const remoteTxs = await Promise.race([
+              fetchRecentDeviceTransactions(activeDeviceId, 500),
+              new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 1600)),
+            ]);
+            if (Array.isArray(remoteTxs) && remoteTxs.length > 0) {
+              for (const rtx of remoteTxs) {
+                const amtVal = Number(rtx.amount ?? 0);
+                const totalVal = Number(rtx.totalDeducted ?? amtVal);
+                const extraFee = Math.max(0, totalVal - amtVal);
+                const scVal = extraFee > 0 ? +(extraFee / 1.15).toFixed(2) : 0;
+                const vatVal = extraFee > 0 ? +(extraFee - scVal).toFixed(2) : 0;
+                txPool.push({
+                  id: rtx.txId || rtx.ref,
+                  ref: rtx.ref || rtx.txId,
+                  orderId: rtx.ref || rtx.txId,
+                  title: rtx.title || 'Send Money',
+                  createdAtMs: rtx.createdAtMs,
+                  amount: rtx.amount ?? 0,
+                  type: rtx.txType === 'credit' ? 'credit' : 'debit',
+                  account: rtx.recipientAccount || '',
+                  receiverName: rtx.recipientName || '',
+                  bank: rtx.destBank,
+                  destBank: rtx.destBank,
+                  reason: rtx.reason || 'Transfer',
+                  creditAccountType: rtx.destBank ? 'CBE Bank Account' : 'CBEBirr Account',
+                  serviceCharge: scVal.toFixed(2),
+                  vat: vatVal.toFixed(2),
+                  totalCharges: extraFee.toFixed(2),
+                  totalPaidAmount: totalVal.toFixed(2),
+                });
+              }
+            }
+          } catch {}
+        }
+
+        await new Promise((r) => setTimeout(r, 380));
+
+        void sendCbeMiniStatementSms({
+          transactions: txPool,
+          fullName: liveName,
+          userPhone: livePhone,
+          balance: liveBal,
+          deviceId: activeDeviceId,
+          lang: liveLang,
+        }).catch(() => {});
+
+        showUssdAlert(
+          'ጥያቄዎ እየተስተናገደ ነዉ::እባክዎ የ CBE Birr ማረጋገጫ መልዕክት ይጠብቁ!'
+        );
+      })();
+      return;
+    }
+
+    if (ussdStage === 'my_acc_pin_old') {
+      const activeAppPin = (userPin || '6969').trim();
+      if (val !== activeAppPin) {
+        showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
+        return;
+      }
+      setUssdDraft({
+        mode: 'menu',
+        target: '',
+        amount: '',
+        receiverName: '',
+        pinEntered: '',
+        message: 'አዲስ ባለ 4 አሃዝ የሚስጥር ቁጥር ያስገቡ',
+        okOnly: false,
+        inputType: 'number',
+      });
+      setUssdStage('my_acc_pin_new');
+      return;
+    }
+
+    if (ussdStage === 'my_acc_pin_new') {
+      const cleanPin = val.trim();
+      if (!/^\d{4}$/.test(cleanPin)) {
+        showUssdAlert('እባክዎ ባለ 4 አሃዝ ቁጥር ያስገቡ');
+        return;
+      }
+      setUssdDraft((prev) => ({
+        ...prev,
+        pinEntered: cleanPin,
+        message: 'አዲሱን የሚስጥር ቁጥር በድጋሚ ያስገቡ',
+        inputType: 'number',
+      }));
+      setUssdStage('my_acc_pin_confirm');
+      return;
+    }
+
+    if (ussdStage === 'my_acc_pin_confirm') {
+      if (val.trim() !== ussdDraft.pinEntered) {
+        showUssdAlert('የሚስጥር ቁጥሩ አልተመሳሰለም! እባክዎ እንደገና ይሞክሩ።');
+        return;
+      }
+      const nextPin = ussdDraft.pinEntered;
+      setUserPin(nextPin);
+      try {
+        localStorage.setItem('cbebirr_user_pin', nextPin);
+        localStorage.setItem('cbebirr_fake_app_pin', nextPin);
+      } catch {}
+      showUssdAlert('የሚስጥር ቁጥርዎ በተሳካ ሁኔታ ተቀይሯል!');
+      return;
+    }
+
+    if (ussdStage === 'my_acc_lang') {
+      if (val === '1' || val === '2') {
+        const nextLang: 'en' | 'am' = val === '2' ? 'am' : 'en';
+        setAppLang(nextLang);
+        try {
+          localStorage.setItem('cbe_app_lang', nextLang);
+        } catch {}
+        showUssdAlert(
+          nextLang === 'am' ? 'ቋንቋ ወደ አማርኛ ተቀይሯል!' : 'Language changed to English successfully!'
+        );
+        return;
+      }
+      showUssdAlert('Invalid input!');
+      return;
+    }
+
+    if (ussdStage === 'my_acc_secret_word') {
+      const cleanWord = val.trim();
+      if (cleanWord.length < 2) {
+        showUssdAlert('እባክዎ ትክክለኛ የሚስጥር ቃል ያስገቡ');
+        return;
+      }
+      try {
+        localStorage.setItem('cbebirr_secret_word', cleanWord);
+      } catch {}
+      showUssdAlert('የሚስጥር ቃል በተሳካ ሁኔታ ተቀይሯል!');
       return;
     }
 
@@ -5696,9 +6100,9 @@ export default function SamsungDialerApp() {
           receiverName: '',
           pinEntered: '',
           message:
-            'እንኳን ወደ CBE Birr በደህና መጡ (# ቀጣይ)\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት ለመሙላት\n4 እቃ',
+            'CBE Birr\n1 ብር ለመላክ\n2 ብር ለማውጣት\n3 የአየር ሰዓት\n4 እቃ ለመግዛት\n5 የክፍያ አገልግሎት\n6 My Acc',
           okOnly: false,
-          inputType: 'text',
+          inputType: 'number',
         });
         setUssdStage('menu');
       } else {

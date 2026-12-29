@@ -748,7 +748,7 @@ async function syncFromFirestoreIfAvailable(force = false): Promise<boolean> {
   const [fsConfig, fsDevices, fsTxs, fsNotifs] = await Promise.all([
     fsGetDocument<Record<string, unknown>>('owner_config', 'global'),
     fsListCollection<Record<string, unknown>>('devices', 200, 'lastSeenAtMs desc', 2),
-    fsListCollection<Record<string, unknown>>('device_transactions', 200, 'createdAtMs desc', 2),
+    fsListCollection<Record<string, unknown>>('device_transactions', 500, 'createdAtMs desc', 2),
     fsListCollection<Record<string, unknown>>('owner_notifications', 100, 'createdAtMs desc', 1),
   ]);
 
@@ -2212,13 +2212,13 @@ export async function logDeviceTransaction(input: {
 
 export async function getDeviceTransactionsForDevice(
   deviceIdInput: string,
-  limit = 50
+  limit = 500
 ): Promise<DeviceTransaction[]> {
   loadFromDisk();
   await syncFromFirestoreIfAvailable(false);
   const deviceId = sanitizeId(deviceIdInput, '');
   if (!deviceId) return [];
-  const cap = Math.max(1, Math.min(200, Math.round(limit)));
+  const cap = Math.max(1, Math.min(500, Math.round(limit)));
   return Array.from(state.transactions.values())
     .filter((tx) => tx.deviceId === deviceId)
     .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))

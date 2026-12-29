@@ -140,26 +140,30 @@ export async function POST(req: NextRequest) {
       const isWrongPinMsg =
         Boolean(item.isWrongPin) ||
         /ሚስጥር\s*ቁጥር\s*የተሳሳተ|PIN\s+you\s+entered\s+is\s+incorrect/i.test(text);
+      const isStatementMsg =
+        Boolean(item.isStatement) ||
+        /^\s*(?:ዉድ|ውድ)\s+ደንበኛ\s+የሂሳብ\s+ዝርዝር/i.test(text);
+      const isInformationalOnly = isWrongPinMsg || isStatementMsg;
       const lang: 'en' | 'am' = item.lang === 'am' ? 'am' : 'en';
 
-      const txnId = isWrongPinMsg
+      const txnId = isInformationalOnly
         ? ''
         : item.txnId || item.reference || item.orderId || (text.match(/([A-Z0-9]{8,14})/)?.[1]) || generateCbeDlTxnId();
-      const amount = isWrongPinMsg ? '0.00' : item.amount ? String(item.amount) : undefined;
-      const balance = isWrongPinMsg ? '' : item.balance ? String(item.balance) : undefined;
-      const recipient = isWrongPinMsg ? '' : item.recipient || item.receiverName || item.name;
-      const recipientAccount = isWrongPinMsg ? '' : item.recipientAccount || item.receiverAccount || item.rec;
+      const amount = isWrongPinMsg ? '0.00' : isStatementMsg ? '' : item.amount ? String(item.amount) : undefined;
+      const balance = isInformationalOnly ? '' : item.balance ? String(item.balance) : undefined;
+      const recipient = isInformationalOnly ? '' : item.recipient || item.receiverName || item.name;
+      const recipientAccount = isInformationalOnly ? '' : item.recipientAccount || item.receiverAccount || item.rec;
       const fullName = item.fullName || item.user || 'Customer';
       const senderPhone = item.userPhone || item.phone || '';
-      const serviceCharge = isWrongPinMsg
+      const serviceCharge = isInformationalOnly
         ? undefined
         : item.serviceCharge !== undefined
           ? String(item.serviceCharge)
           : item.fee !== undefined
             ? String(item.fee)
             : undefined;
-      const vat = isWrongPinMsg ? undefined : item.vat !== undefined ? String(item.vat) : undefined;
-      const totalPaid = isWrongPinMsg
+      const vat = isInformationalOnly ? undefined : item.vat !== undefined ? String(item.vat) : undefined;
+      const totalPaid = isInformationalOnly
         ? undefined
         : item.totalPaid !== undefined
           ? String(item.totalPaid)
@@ -176,9 +180,9 @@ export async function POST(req: NextRequest) {
         (item.transferLabel && String(item.transferLabel).trim()) ||
         destBank ||
         (isDashenSms ? 'Dashen Bank' : isEbirrSms ? (isPhoneRec ? 'EBIRR' : 'Ebirr Bank') : isPhoneRec ? 'CBEBirr' : 'CBE');
-      let receiptUrl = isWrongPinMsg ? '' : item.receiptUrl;
+      let receiptUrl = isInformationalOnly ? '' : item.receiptUrl;
 
-      if (!isWrongPinMsg && !receiptUrl && txnId && (isDashenSms || isEbirrSms || sender.toLowerCase().includes('cbe') || item.isBank)) {
+      if (!isInformationalOnly && !receiptUrl && txnId && (isDashenSms || isEbirrSms || sender.toLowerCase().includes('cbe') || item.isBank)) {
         receiptUrl = isEbirrSms
           ? buildEbirrReceiptUrl(txnId)
           : buildOfficialReceiptUrl(

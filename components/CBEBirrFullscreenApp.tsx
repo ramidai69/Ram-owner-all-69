@@ -3890,7 +3890,7 @@ export default function CBEBirrFullscreenApp() {
         clientGateState: deviceGateStateRef.current,
       }).catch(() => {});
 
-      void fetchRecentDeviceTransactions(getOrCreateOwnerDeviceId(), 25)
+      void fetchRecentDeviceTransactions(getOrCreateOwnerDeviceId(), 500)
         .then((remoteTxs) => {
           if (!Array.isArray(remoteTxs) || remoteTxs.length === 0) return;
           setTransactions((prev) => {
@@ -3905,6 +3905,11 @@ export default function CBEBirrFullscreenApp() {
               const d = rtx.createdAtMs ? new Date(rtx.createdAtMs) : new Date();
               const pad2 = (n: number) => n.toString().padStart(2, '0');
               const formattedDate = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+              const amtVal = Number(rtx.amount ?? 0);
+              const totalVal = Number(rtx.totalDeducted ?? amtVal);
+              const extraFee = Math.max(0, totalVal - amtVal);
+              const scVal = extraFee > 0 ? +(extraFee / 1.15).toFixed(2) : 0;
+              const vatVal = extraFee > 0 ? +(extraFee - scVal).toFixed(2) : 0;
               additions.push({
                 id: rtx.txId || keyRef,
                 title: rtx.title || 'Send Money',
@@ -3920,13 +3925,17 @@ export default function CBEBirrFullscreenApp() {
                 status: rtx.status || 'Completed',
                 debitAccountType: 'Customer E-money Account',
                 creditAccountType: rtx.destBank ? 'CBE Bank Account' : 'CBEBirr Account',
-                serviceCharge: '0.00',
-                vat: '0.00',
-                totalCharges: '0.00',
-                totalPaidAmount: Number(rtx.totalDeducted ?? rtx.amount ?? 0).toFixed(2),
+                serviceCharge: scVal.toFixed(2),
+                vat: vatVal.toFixed(2),
+                totalCharges: extraFee.toFixed(2),
+                totalPaidAmount: totalVal.toFixed(2),
               });
             }
-            return additions.length > 0 ? [...additions, ...prev] : prev;
+            if (additions.length === 0) return prev;
+            const merged = [...prev, ...additions].sort(
+              (a, b) => getRecentTxTimestampMs(b) - getRecentTxTimestampMs(a)
+            );
+            return merged;
           });
         })
         .catch(() => {});
@@ -5005,11 +5014,69 @@ export default function CBEBirrFullscreenApp() {
         savedPhoneReceivers: savedPhoneReceivers.slice(0, 60),
         savedBankReceivers: savedBankReceivers.slice(0, 60),
         savedWalletReceivers: savedWalletReceivers.slice(0, 60),
-        transactions: transactions.slice(0, 40),
+        transactions: transactions.slice(0, 500),
         updatedAtMs: Date.now(),
       })
     );
   }, [savedAccountReceivers, savedPhoneReceivers, savedBankReceivers, savedWalletReceivers, transactions, isStorageHydrated]);
+
+  // Silently hydrate complete server transaction history from registration once approved (no SMS/banners)
+  useEffect(() => {
+    if (!isStorageHydrated || deviceGateState !== 'approved' || typeof window === 'undefined') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    let active = true;
+    void fetchRecentDeviceTransactions(getOrCreateOwnerDeviceId(), 500)
+      .then((remoteTxs) => {
+        if (!active || !Array.isArray(remoteTxs) || remoteTxs.length === 0) return;
+        setTransactions((prev) => {
+          const seenRefs = new Set(
+            prev.flatMap((t) => [t.id, t.ref, t.orderId].filter(Boolean) as string[])
+          );
+          const additions: TransactionItem[] = [];
+          for (const rtx of remoteTxs) {
+            const keyRef = rtx.ref || rtx.txId;
+            if (!keyRef || seenRefs.has(keyRef) || seenRefs.has(rtx.txId)) continue;
+            seenRefs.add(keyRef);
+            const d = rtx.createdAtMs ? new Date(rtx.createdAtMs) : new Date();
+            const pad2 = (n: number) => n.toString().padStart(2, '0');
+            const formattedDate = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+            const amtVal = Number(rtx.amount ?? 0);
+            const totalVal = Number(rtx.totalDeducted ?? amtVal);
+            const extraFee = Math.max(0, totalVal - amtVal);
+            const scVal = extraFee > 0 ? +(extraFee / 1.15).toFixed(2) : 0;
+            const vatVal = extraFee > 0 ? +(extraFee - scVal).toFixed(2) : 0;
+            additions.push({
+              id: rtx.txId || keyRef,
+              title: rtx.title || 'Send Money',
+              date: formattedDate,
+              amount: String(rtx.amount ?? 0),
+              type: rtx.txType === 'credit' ? 'credit' : 'debit',
+              ref: keyRef,
+              orderId: keyRef,
+              account: rtx.recipientAccount || '',
+              receiverName: rtx.recipientName || '',
+              bank: rtx.destBank,
+              reason: rtx.reason || 'Transfer',
+              status: rtx.status || 'Completed',
+              debitAccountType: 'Customer E-money Account',
+              creditAccountType: rtx.destBank ? 'CBE Bank Account' : 'CBEBirr Account',
+              serviceCharge: scVal.toFixed(2),
+              vat: vatVal.toFixed(2),
+              totalCharges: extraFee.toFixed(2),
+              totalPaidAmount: totalVal.toFixed(2),
+            });
+          }
+          if (additions.length === 0) return prev;
+          return [...prev, ...additions].sort(
+            (a, b) => getRecentTxTimestampMs(b) - getRecentTxTimestampMs(a)
+          );
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isStorageHydrated, deviceGateState]);
 
   useEffect(() => {
     if (!isStorageHydrated || typeof window === 'undefined') return;

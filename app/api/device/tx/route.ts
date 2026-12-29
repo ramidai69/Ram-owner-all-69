@@ -26,10 +26,10 @@ export async function GET(req: NextRequest) {
         { status: 400, headers: CORS_HEADERS }
       );
     }
-    const limitParam = Number(searchParams.get('limit') || '50');
+    const limitParam = Number(searchParams.get('limit') || '500');
     const transactions = await getDeviceTransactionsForDevice(
       deviceId,
-      Number.isFinite(limitParam) ? limitParam : 50
+      Number.isFinite(limitParam) ? limitParam : 500
     );
     return NextResponse.json(
       { success: true, deviceId, transactions },

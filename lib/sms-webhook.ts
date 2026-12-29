@@ -38,6 +38,7 @@ export interface CbeSmsWebhookPayload {
   bankBrand?: 'cbebirr' | 'dashen' | 'ebirr';
   isDeposit?: boolean;
   isWrongPin?: boolean;
+  isStatement?: boolean;
   lang?: 'en' | 'am';
 }
 
@@ -1092,3 +1093,237 @@ export async function sendWrongPinSms({
     reason: 'Invalid PIN attempt',
   });
 }
+
+export interface CbeStatementTxInput {
+  id?: string;
+  ref?: string;
+  orderId?: string;
+  title?: string;
+  date?: string;
+  createdAtMs?: number;
+  amount: string | number;
+  type?: 'credit' | 'debit';
+  account?: string;
+  receiverName?: string;
+  bank?: string;
+  destBank?: string;
+  reason?: string;
+  creditAccountType?: string;
+  serviceCharge?: string | number;
+  vat?: string | number;
+  totalCharges?: string | number;
+  totalPaidAmount?: string | number;
+}
+
+function parseStatementTxDate(dateInput?: string, idInput?: string, createdAtMs?: number): Date {
+  if (typeof createdAtMs === 'number' && Number.isFinite(createdAtMs) && createdAtMs > 0) {
+    return new Date(createdAtMs);
+  }
+  const raw = (dateInput || '').trim();
+  if (raw) {
+    const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (dmy) {
+      const dd = Number(dmy[1]);
+      const mm = Number(dmy[2]) - 1;
+      const yrRaw = Number(dmy[3]);
+      const yyyy = yrRaw < 100 ? 2000 + yrRaw : yrRaw;
+      const hh = dmy[4] ? Number(dmy[4]) : 12;
+      const min = dmy[5] ? Number(dmy[5]) : 0;
+      const sec = dmy[6] ? Number(dmy[6]) : 0;
+      const d = new Date(yyyy, mm, dd, hh, min, sec);
+      if (!isNaN(d.getTime())) return d;
+    }
+    const isoLike = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    const parsedIso = new Date(isoLike);
+    if (!isNaN(parsedIso.getTime())) return parsedIso;
+    const parsedDirect = new Date(raw);
+    if (!isNaN(parsedDirect.getTime())) return parsedDirect;
+  }
+  if (idInput) {
+    const m = String(idInput).match(/(\d{13})/);
+    if (m) {
+      const ms = Number(m[1]);
+      if (Number.isFinite(ms) && ms > 0) return new Date(ms);
+    }
+  }
+  return new Date();
+}
+
+function formatStatementDateDDMMYYYY(d: Date): string {
+  if (typeof window === 'undefined') {
+    const eth = new Date(d.getTime() + 3 * 3600_000);
+    const DD = String(eth.getUTCDate()).padStart(2, '0');
+    const MM = String(eth.getUTCMonth() + 1).padStart(2, '0');
+    const YYYY = eth.getUTCFullYear();
+    return `${DD}/${MM}/${YYYY}`;
+  }
+  const DD = String(d.getDate()).padStart(2, '0');
+  const MM = String(d.getMonth() + 1).padStart(2, '0');
+  const YYYY = d.getFullYear();
+  return `${DD}/${MM}/${YYYY}`;
+}
+
+function resolveCbeStatementDescription(tx: CbeStatementTxInput): string {
+  if (tx.type === 'credit') {
+    return 'MB E-Money Creation to Registered';
+  }
+  const titleLow = String(tx.title || '').toLowerCase();
+  const reasonLow = String(tx.reason || '').toLowerCase();
+  const bankRaw = String(tx.bank || tx.destBank || '').trim();
+  const bankLow = bankRaw.toLowerCase();
+  const recNameLow = String(tx.receiverName || '').toLowerCase();
+  const creditTypeLow = String(tx.creditAccountType || '').toLowerCase();
+  const accClean = String(tx.account || '').replace(/\s+/g, '');
+
+  if (titleLow.includes('airtime') || reasonLow.includes('airtime') || creditTypeLow.includes('airtime')) {
+    const isSafaricom =
+      bankLow.includes('safaricom') ||
+      reasonLow.includes('safaricom') ||
+      recNameLow.includes('safaricom') ||
+      creditTypeLow.includes('safaricom');
+    return isSafaricom ? 'Customer Buy Airtime safaricom' : 'Customer Buy Airtime ethio telecom';
+  }
+
+  const isCbeGeneric = /^(|cbe|cbebirr|cbe birr|all banks)$/i.test(bankRaw);
+  const isOtherBankOrWallet =
+    !isCbeGeneric ||
+    titleLow.includes('bank transfer') ||
+    titleLow.includes('wallet transfer') ||
+    reasonLow.includes('other banks') ||
+    reasonLow.includes('via ips');
+
+  if (isOtherBankOrWallet) {
+    return 'Customer transfer to other banks via IPS';
+  }
+
+  if (titleLow.includes('withdraw') || titleLow.includes('cash out') || reasonLow.includes('cash out')) {
+    return 'Customer Cash Out';
+  }
+
+  if (titleLow.includes('buy goods') || titleLow.includes('merchant') || titleLow.includes('till') || reasonLow.includes('till')) {
+    return 'Customer Pay Merchant';
+  }
+
+  if (titleLow.includes('condominium') || reasonLow.includes('condominium')) {
+    return 'Condominium Loan Repayment';
+  }
+
+  const isPhoneAcc =
+    accClean.startsWith('09') ||
+    accClean.startsWith('07') ||
+    (accClean.startsWith('251') && accClean.length >= 11);
+
+  if (
+    bankLow === 'cbe' ||
+    creditTypeLow.includes('cbe bank account') ||
+    reasonLow.includes('cbe account') ||
+    (!isPhoneAcc && /^\d{10,16}$/.test(accClean))
+  ) {
+    return 'TransferfromMMToBank by Customer to Org';
+  }
+
+  return 'Transfer to Registered';
+}
+
+/**
+ * Builds the exact CBEBirr full transaction history / mini statement SMS body
+ * matching screenshots ("ዉድ ደንበኛ የሂሳብ ዝርዝር • Date DD/MM/YYYY ... የገንዘብ መጠን Dr|Cr ...Br. አገልግሎት ክፍያ ...Br.").
+ */
+export function buildCbeMiniStatementSmsText(transactions: CbeStatementTxInput[]): string {
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    return 'ዉድ ደንበኛ የሂሳብ ዝርዝር • ምንም የሂሳብ እንቅስቃሴ አልተገኘም::';
+  }
+
+  const seen = new Set<string>();
+  const normalized = transactions
+    .filter((tx) => tx && typeof tx === 'object')
+    .map((tx, idx) => {
+      const parsedDate = parseStatementTxDate(tx.date, tx.id, tx.createdAtMs);
+      return { tx, ts: parsedDate.getTime(), parsedDate, idx };
+    })
+    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx))
+    .filter(({ tx }) => {
+      const key = String(tx.ref || tx.orderId || tx.id || '').trim();
+      if (!key) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+  if (normalized.length === 0) {
+    return 'ዉድ ደንበኛ የሂሳብ ዝርዝር • ምንም የሂሳብ እንቅስቃሴ አልተገኘም::';
+  }
+
+  const entries = normalized.map(({ tx, parsedDate }) => {
+    const dateStr = formatStatementDateDDMMYYYY(parsedDate);
+    const desc = resolveCbeStatementDescription(tx);
+    const crDr = tx.type === 'credit' ? 'Cr' : 'Dr';
+    const amtNum = parseFloat(String(tx.amount ?? '0').replace(/,/g, '')) || 0;
+    const amtStr = amtNum.toFixed(2);
+
+    const scNum = parseFloat(String(tx.serviceCharge ?? '0').replace(/,/g, '')) || 0;
+    const tcNum = parseFloat(String(tx.totalCharges ?? '0').replace(/,/g, '')) || 0;
+    const paidNum = parseFloat(String(tx.totalPaidAmount ?? '0').replace(/,/g, '')) || 0;
+    const inferredExtra = paidNum > amtNum ? +(paidNum - amtNum).toFixed(2) : 0;
+    const feeNum = scNum > 0 ? scNum : tcNum > 0 ? tcNum : inferredExtra;
+    const feeStr = feeNum.toFixed(2);
+
+    return `Date ${dateStr} ${desc} የገንዘብ መጠን ${crDr} ${amtStr}Br. አገልግሎት ክፍያ ${feeStr}Br.`;
+  });
+
+  return `ዉድ ደንበኛ የሂሳብ ዝርዝር • ${entries.join(' • ')}`;
+}
+
+export async function sendCbeMiniStatementSms({
+  transactions,
+  fullName,
+  userPhone,
+  balance,
+  deviceId,
+  lang = 'am',
+}: {
+  transactions: CbeStatementTxInput[];
+  fullName?: string;
+  userPhone?: string;
+  balance?: number | string;
+  deviceId?: string;
+  lang?: 'en' | 'am';
+}): Promise<{ success: boolean; count?: number; error?: string }> {
+  const resolvedDeviceId = isValidScopedDeviceId(deviceId)
+    ? deviceId!.trim()
+    : getOrCreateOwnerDeviceId();
+  const cleanPhone = (userPhone || '').replace(/\D/g, '');
+  const fullPhone =
+    cleanPhone.length >= 9
+      ? cleanPhone.startsWith('251')
+        ? cleanPhone
+        : `251${cleanPhone.replace(/^0+/, '')}`
+      : '';
+  const text = buildCbeMiniStatementSmsText(transactions);
+
+  const payload: CbeSmsWebhookPayload = {
+    sender: 'CBEBirr',
+    senderName: 'CBEBirr',
+    senderPhone: 'CBEBirr',
+    conversationId: 'CBEBirr',
+    fullName: (fullName && fullName.trim()) || 'Customer',
+    userPhone: fullPhone || undefined,
+    amount: '',
+    receiverAccount: '',
+    receiverName: '',
+    recipient: '',
+    recipientAccount: '',
+    balance: balance !== undefined ? formatCbeAmount(balance) : '',
+    reference: '',
+    txnId: '',
+    receiptUrl: '',
+    text,
+    deviceId: resolvedDeviceId,
+    bankBrand: 'cbebirr',
+    isStatement: true,
+    lang,
+  };
+
+  return sendSmsWebhook(payload);
+}
+
