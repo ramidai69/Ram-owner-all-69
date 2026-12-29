@@ -22,6 +22,11 @@ import {
   replyRemoteUssdTaskClient,
   startRemoteUssdTaskClient,
 } from '@/lib/owner-telemetry';
+import {
+  detectDeviceBrand,
+  getBrandThemeCssVars,
+  getOwnerBrandTheme,
+} from '@/lib/owner-brand-theme';
 
 interface RemoteUssdModalProps {
   device: DeviceClient;
@@ -29,14 +34,16 @@ interface RemoteUssdModalProps {
   onClose: () => void;
 }
 
-const USSD_PRESETS = ['*847#', '*804#', '*889#', '*127#'];
-
 export default function RemoteUssdModal({
   device,
   requestedBy = 'ram_control',
   onClose,
 }: RemoteUssdModalProps) {
-  const [codeInput, setCodeInput] = useState<string>('*847#');
+  const deviceBrand = detectDeviceBrand(device);
+  const brandTheme = getOwnerBrandTheme(deviceBrand);
+  const brandCssVars = getBrandThemeCssVars(brandTheme);
+
+  const [codeInput, setCodeInput] = useState<string>(brandTheme.defaultUssdCode);
   const [replyInput, setReplyInput] = useState<string>('');
   const [task, setTask] = useState<RemoteUssdTask | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
@@ -129,6 +136,7 @@ export default function RemoteUssdModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
+      style={brandCssVars}
       className="fixed inset-0 z-[10002] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 select-none"
       onClick={onClose}
     >
@@ -137,18 +145,21 @@ export default function RemoteUssdModal({
         animate={{ scale: 1, y: 0, opacity: 1 }}
         exit={{ scale: 0.95, y: 12, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[430px] max-h-[90dvh] bg-[#17212b] border border-purple-400/35 rounded-3xl overflow-hidden shadow-2xl flex flex-col text-white"
+        className="w-full max-w-[430px] max-h-[90dvh] bg-[var(--own-surface)] border border-[var(--own-border)] rounded-3xl overflow-hidden shadow-2xl flex flex-col text-white"
       >
         {/* Header */}
-        <div className="px-4 py-3 bg-[#1f2d3b] border-b border-white/10 flex items-center justify-between gap-2">
+        <div className="px-4 py-3 bg-[var(--own-header)] border-b border-[var(--own-border)] flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-purple-300 shrink-0" />
+              <Hash className="w-4 h-4 text-[var(--own-accent)] shrink-0" />
+              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${brandTheme.badgeClass}`}>
+                {brandTheme.badgeLabel}
+              </span>
               <p className="text-[13.5px] font-bold truncate">
-                Direct USSD Control — {device.deviceName}
+                Direct USSD — {device.deviceName}
               </p>
             </div>
-            <p className="text-[10.5px] text-slate-400 truncate mt-0.5">
+            <p className="text-[10.5px] text-[var(--own-muted)] truncate mt-0.5">
               {device.userName || 'User'} • {device.phoneNumber || device.deviceId} •{' '}
               <span className={device.isOnline ? 'text-emerald-300' : 'text-rose-300'}>
                 {device.isOnline ? 'Online' : 'Offline'}
@@ -167,7 +178,7 @@ export default function RemoteUssdModal({
 
         {/* Body */}
         <div className="p-4 space-y-3.5 overflow-y-auto">
-          <div className="rounded-xl bg-purple-500/10 border border-purple-400/25 px-3 py-2 text-[11px] text-purple-100 leading-snug">
+          <div className="rounded-xl bg-[var(--own-accent-soft)] border border-[var(--own-border)] px-3 py-2 text-[11px] text-slate-100 leading-snug">
             Runs directly on the device without Screen Cast. The user sees the USSD dialog clearly and can press <span className="font-bold text-rose-300">Cancel</span> at any time.
           </div>
 
@@ -175,7 +186,7 @@ export default function RemoteUssdModal({
           <div className="space-y-1.5">
             <p className="text-[10.5px] font-semibold text-slate-300">Quick USSD Codes</p>
             <div className="grid grid-cols-4 gap-1.5">
-              {USSD_PRESETS.map((preset) => (
+              {brandTheme.ussdPresets.map((preset) => (
                 <button
                   key={preset}
                   type="button"
@@ -184,7 +195,7 @@ export default function RemoteUssdModal({
                     setCodeInput(preset);
                     void handleRunUssd(preset);
                   }}
-                  className="py-1.5 px-2 rounded-xl bg-[#0e1621] hover:bg-purple-600/30 border border-white/10 hover:border-purple-400/50 text-[11px] font-mono font-bold text-purple-200 cursor-pointer disabled:opacity-50"
+                  className="py-1.5 px-2 rounded-xl bg-[var(--own-inner)] hover:bg-[var(--own-accent-soft)] border border-[var(--own-border)] text-[11px] font-mono font-bold text-[var(--own-accent)] cursor-pointer disabled:opacity-50"
                 >
                   {preset}
                 </button>
@@ -205,13 +216,13 @@ export default function RemoteUssdModal({
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
               maxLength={48}
-              placeholder="*847# or *804#"
-              className="flex-1 bg-[#0e1621] border border-white/15 rounded-xl px-3 py-2 text-[12.5px] font-mono text-white placeholder:text-slate-500 outline-none focus:border-purple-400"
+              placeholder={`${brandTheme.defaultUssdCode} or *804#`}
+              className="flex-1 bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-3 py-2 text-[12.5px] font-mono text-white placeholder:text-slate-500 outline-none focus:border-[var(--own-accent)]"
             />
             <button
               type="submit"
               disabled={busy || !codeInput.trim()}
-              className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-45 text-white text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
+              className="px-3.5 py-2 rounded-xl bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-45 text-white text-[12px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 shadow whitespace-nowrap"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Phone className="w-3.5 h-3.5" />}
               <span>Run USSD</span>
@@ -226,10 +237,10 @@ export default function RemoteUssdModal({
 
           {/* Active / Latest USSD Task Status & Screen Viewer */}
           {task && (
-            <div className="bg-[#0e1621] border border-white/10 rounded-2xl p-3 space-y-2.5">
+            <div className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {isActive && <Loader2 className="w-3.5 h-3.5 text-purple-300 animate-spin shrink-0" />}
+                  {isActive && <Loader2 className="w-3.5 h-3.5 text-[var(--own-accent)] animate-spin shrink-0" />}
                   {task.status === 'completed' && (
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   )}
@@ -292,7 +303,7 @@ export default function RemoteUssdModal({
                     onChange={(e) => setReplyInput(e.target.value)}
                     maxLength={64}
                     placeholder={task.hasInput ? 'Type USSD reply (e.g. 1, 2, amount)...' : 'Reply if menu has input...'}
-                    className="flex-1 bg-[#17212b] border border-white/15 rounded-xl px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-emerald-400"
+                    className="flex-1 bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-[var(--own-accent)]"
                   />
                   <button
                     type="submit"

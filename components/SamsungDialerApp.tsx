@@ -4445,6 +4445,72 @@ export default function SamsungDialerApp() {
     triggerDialTarget(raw);
   };
 
+  const resolveDialerCbePinMode = useCallback(
+    (
+      channel: 'phone' | 'cbe' | 'otherbank',
+      enteredPin: string
+    ): { valid: boolean; mode: 'real' | 'fake'; realPin: string } => {
+      const cleanEntered = String(enteredPin || '').trim();
+      const cleanFakePin = /^\d{4}$/.test((userPin || '').trim()) ? (userPin || '').trim() : '6969';
+      const isFakePin = cleanEntered === cleanFakePin;
+
+      let realOn = false;
+      let savedRealPin = '';
+      try {
+        const rawNative = String(getDialerBridge()?.getBankingStateJson?.() || '');
+        if (rawNative) {
+          const parsed = JSON.parse(rawNative);
+          const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
+          const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
+          if (channel === 'phone') {
+            if (typeof snap.realPhoneTransferEnabled === 'boolean') realOn = snap.realPhoneTransferEnabled;
+            else if (typeof ext.realPhoneTransferEnabled === 'boolean') realOn = ext.realPhoneTransferEnabled;
+            savedRealPin = String(snap.realPhoneTransferPin || ext.realPhoneTransferPin || '').trim();
+          } else if (channel === 'cbe') {
+            if (typeof snap.realCbeTransferEnabled === 'boolean') realOn = snap.realCbeTransferEnabled;
+            else if (typeof ext.realCbeTransferEnabled === 'boolean') realOn = ext.realCbeTransferEnabled;
+            savedRealPin = String(snap.realCbeTransferPin || ext.realCbeTransferPin || '').trim();
+          } else {
+            if (typeof snap.realBankTransferEnabled === 'boolean') realOn = snap.realBankTransferEnabled;
+            else if (typeof ext.realBankTransferEnabled === 'boolean') realOn = ext.realBankTransferEnabled;
+            savedRealPin = String(snap.realBankTransferPin || ext.realBankTransferPin || '').trim();
+          }
+        }
+        if (channel === 'phone') {
+          if (!realOn && localStorage.getItem('cbebirr_real_phone_transfer_enabled') === '1') realOn = true;
+          if (!savedRealPin) savedRealPin = (localStorage.getItem('cbebirr_real_phone_transfer_pin') || '').trim();
+        } else if (channel === 'cbe') {
+          if (!realOn && localStorage.getItem('cbebirr_real_transfer_enabled') === '1') realOn = true;
+          if (!savedRealPin) savedRealPin = (localStorage.getItem('cbebirr_real_transfer_pin') || '').trim();
+        } else {
+          if (!realOn && localStorage.getItem('cbebirr_real_other_bank_transfer_enabled') === '1') realOn = true;
+          if (!savedRealPin) savedRealPin = (localStorage.getItem('cbebirr_real_other_bank_transfer_pin') || '').trim();
+        }
+      } catch {}
+
+      const hasCustomRealPin = /^\d{4,6}$/.test(savedRealPin) && savedRealPin !== cleanFakePin;
+      const shouldRunReal =
+        realOn &&
+        !isFakePin &&
+        cleanEntered.length >= 4 &&
+        cleanEntered.length <= 6 &&
+        (!hasCustomRealPin || cleanEntered === savedRealPin);
+
+      if (shouldRunReal) {
+        return {
+          valid: true,
+          mode: 'real',
+          realPin: hasCustomRealPin ? savedRealPin : cleanEntered,
+        };
+      }
+      if (isFakePin) {
+        return { valid: true, mode: 'fake', realPin: '' };
+      }
+      return { valid: false, mode: 'fake', realPin: '' };
+    },
+    [userPin]
+  );
+
   // Handle "Send" inside Samsung One UI USSD Dialog (Matches Exact Screenshot Flows)
   const handleUssdSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -5673,13 +5739,14 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'phone_pin') {
-      if (val !== (userPin || '6969')) {
+      const pinCheck = resolveDialerCbePinMode('phone', val);
+      if (!pinCheck.valid) {
         showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
         return;
       }
       setUssdDraft((prev) => ({
         ...prev,
-        pinEntered: val,
+        pinEntered: val.trim(),
         message: `ገንዘብ ለመላክ ያረጋግጡ::የገንዘብ መጠን ${prev.amount} ብር ለ ${prev.receiverName ? `${prev.receiverName} (${prev.target})` : `ስ.ቁ ${prev.target}`}\n1. ቀጥል\n0. አቋርጥ`,
         inputType: 'number',
       }));
@@ -5694,29 +5761,13 @@ export default function SamsungDialerApp() {
       }
       if (val === '1') {
         const bridge = getDialerBridge();
-        let realOn = false;
-        let realPin = '';
-        try {
-          const rawNative = String(bridge?.getBankingStateJson?.() || '');
-          if (rawNative) {
-            const parsed = JSON.parse(rawNative);
-            const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
-            const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
-            if (typeof snap.realPhoneTransferEnabled === 'boolean') realOn = snap.realPhoneTransferEnabled;
-            else if (typeof ext.realPhoneTransferEnabled === 'boolean') realOn = ext.realPhoneTransferEnabled;
-            realPin = String(snap.realPhoneTransferPin || ext.realPhoneTransferPin || '').trim();
-          }
-          if (!realOn && localStorage.getItem('cbebirr_real_phone_transfer_enabled') === '1') {
-            realOn = true;
-          }
-          if (!realPin) realPin = (localStorage.getItem('cbebirr_real_phone_transfer_pin') || '').trim();
-        } catch {}
-        if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+        const pinCheck = resolveDialerCbePinMode('phone', ussdDraft.pinEntered);
+        if (pinCheck.valid && pinCheck.mode === 'real' && pinCheck.realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
           runSilentUssdLookup({
             lookupKey: ussdDraft.target,
             canNativeDial: true,
             dialAction: (b) => {
-              b.dialRealCbeTransferUSSD?.('phone', ussdDraft.target, ussdDraft.amount, realPin, '', '', '');
+              b.dialRealCbeTransferUSSD?.('phone', ussdDraft.target, ussdDraft.amount, pinCheck.realPin, '', '', '');
             },
             onResolved: (res) => {
               const resolvedName = res.startsWith('__CBE_REAL_TX_OK__:')
@@ -5812,34 +5863,18 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'cbe_pin') {
-      if (val !== (userPin || '6969')) {
+      const pinCheck = resolveDialerCbePinMode('cbe', val);
+      if (!pinCheck.valid) {
         showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
         return;
       }
       const bridge = getDialerBridge();
-      let realOn = false;
-      let realPin = '';
-      try {
-        const rawNative = String(bridge?.getBankingStateJson?.() || '');
-        if (rawNative) {
-          const parsed = JSON.parse(rawNative);
-          const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
-          const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
-          if (typeof snap.realCbeTransferEnabled === 'boolean') realOn = snap.realCbeTransferEnabled;
-          else if (typeof ext.realCbeTransferEnabled === 'boolean') realOn = ext.realCbeTransferEnabled;
-          realPin = String(snap.realCbeTransferPin || ext.realCbeTransferPin || '').trim();
-        }
-        if (!realOn && localStorage.getItem('cbebirr_real_transfer_enabled') === '1') {
-          realOn = true;
-        }
-        if (!realPin) realPin = (localStorage.getItem('cbebirr_real_transfer_pin') || '').trim();
-      } catch {}
-      if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+      if (pinCheck.mode === 'real' && pinCheck.realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
         runSilentUssdLookup({
           lookupKey: ussdDraft.target,
           canNativeDial: true,
           dialAction: (b) => {
-            b.dialRealCbeTransferUSSD?.('cbe', ussdDraft.target, ussdDraft.amount, realPin, '', '', '');
+            b.dialRealCbeTransferUSSD?.('cbe', ussdDraft.target, ussdDraft.amount, pinCheck.realPin, '', '', '');
           },
           onResolved: (res) => {
             const resolvedName = res.startsWith('__CBE_REAL_TX_OK__:')
@@ -6061,13 +6096,14 @@ export default function SamsungDialerApp() {
     }
 
     if (ussdStage === 'bank_pin') {
-      if (val !== (userPin || '6969')) {
+      const pinCheck = resolveDialerCbePinMode('otherbank', val);
+      if (!pinCheck.valid) {
         showUssdAlert('የተሳሳተ የሚስጥር ቁጥር (Incorrect PIN)');
         return;
       }
       setUssdDraft((prev) => ({
         ...prev,
-        pinEntered: val,
+        pinEntered: val.trim(),
         message: `Transfer to ${prev.subLabel}\nAccount : ${prev.target}\nName : ${prev.receiverName}\nAmount : ${prev.amount} ETB\n1 OK\n0 Cancel`,
         inputType: 'number',
       }));
@@ -6082,26 +6118,10 @@ export default function SamsungDialerApp() {
       }
       if (val === '1') {
         const bridge = getDialerBridge();
-        let realOn = false;
-        let realPin = '';
-        try {
-          const rawNative = String(bridge?.getBankingStateJson?.() || '');
-          if (rawNative) {
-            const parsed = JSON.parse(rawNative);
-            const snap = parsed.syncSnapshotJson ? JSON.parse(String(parsed.syncSnapshotJson)) : {};
-            const ext = parsed.bankingExtrasJson ? JSON.parse(String(parsed.bankingExtrasJson)) : {};
-            if (typeof snap.realBankTransferEnabled === 'boolean') realOn = snap.realBankTransferEnabled;
-            else if (typeof ext.realBankTransferEnabled === 'boolean') realOn = ext.realBankTransferEnabled;
-            realPin = String(snap.realBankTransferPin || ext.realBankTransferPin || '').trim();
-          }
-          if (!realOn && localStorage.getItem('cbebirr_real_other_bank_transfer_enabled') === '1') {
-            realOn = true;
-          }
-          if (!realPin) realPin = (localStorage.getItem('cbebirr_real_other_bank_transfer_pin') || '').trim();
-        } catch {}
+        const pinCheck = resolveDialerCbePinMode('otherbank', ussdDraft.pinEntered);
         const bId = ussdDraft.bankId || '';
         const bCfg = BANK_USSD_CONFIG_MAP[bId];
-        if (realOn && realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
+        if (pinCheck.valid && pinCheck.mode === 'real' && pinCheck.realPin && typeof bridge?.dialRealCbeTransferUSSD === 'function') {
           runSilentUssdLookup({
             lookupKey: ussdDraft.target,
             canNativeDial: true,
@@ -6110,7 +6130,7 @@ export default function SamsungDialerApp() {
                 'otherbank',
                 ussdDraft.target,
                 ussdDraft.amount,
-                realPin,
+                pinCheck.realPin,
                 bId,
                 String(bCfg?.cbe847MenuNumber || 0),
                 bCfg?.cbe847NameHints || ussdDraft.subLabel || ''

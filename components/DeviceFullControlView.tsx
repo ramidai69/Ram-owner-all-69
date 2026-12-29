@@ -48,6 +48,11 @@ import {
   formatRelativeTime,
 } from '@/lib/owner-types';
 import { postOwnerAction } from '@/lib/owner-telemetry';
+import {
+  detectDeviceBrand,
+  getBrandThemeCssVars,
+  getOwnerBrandTheme,
+} from '@/lib/owner-brand-theme';
 
 interface DeviceFullControlViewProps {
   device: DeviceClient;
@@ -175,13 +180,14 @@ export default function DeviceFullControlView({
       ? lockReasonDraft
       : device.lockReason || 'This device has been locked by the administrator.';
 
-  const isDashenDevice =
-    device.appBrand === 'dashen' || device.deviceId.startsWith('dsh_');
+  const deviceBrand = detectDeviceBrand(device);
+  const brandTheme = useMemo(() => getOwnerBrandTheme(deviceBrand), [deviceBrand]);
+  const brandCssVars = useMemo(() => getBrandThemeCssVars(brandTheme), [brandTheme]);
+  const isDashenDevice = deviceBrand === 'dashen';
+  const isEbirrDevice = deviceBrand === 'ebirr';
 
   // Sub-tab 1: Targeted Notification / Voice Message Composer
-  const [notifTitle, setNotifTitle] = useState<string>(
-    isDashenDevice ? 'DashenBank' : 'CBEBirr'
-  );
+  const [notifTitle, setNotifTitle] = useState<string>(brandTheme.defaultNotifTitle);
   const [notifMessage, setNotifMessage] = useState<string>('');
   const [notifDurationVal, setNotifDurationVal] = useState<string>('30');
   const [notifDurationUnit, setNotifDurationUnit] = useState<'sec' | 'min'>('sec');
@@ -332,7 +338,7 @@ export default function DeviceFullControlView({
       await postOwnerAction({
         action: 'send_notification',
         targetDeviceId: device.deviceId,
-        title: notifTitle.trim() || 'CBEBirr',
+        title: notifTitle.trim() || brandTheme.defaultNotifTitle,
         message: msg,
         ...(voiceDataUrl ? { audioDataUrl: voiceDataUrl, audioDurationSec: voiceDurationSec } : {}),
         durationSeconds,
@@ -677,15 +683,18 @@ export default function DeviceFullControlView({
   const overridePending = (device.overrideSeq || 0) > (device.appliedOverrideSeq || 0);
 
   return (
-    <div className="flex flex-col h-full bg-[#0e1621] text-slate-100 select-none overflow-hidden">
+    <div
+      style={brandCssVars}
+      className="flex flex-col h-full bg-[var(--own-bg)] text-slate-100 select-none overflow-hidden transition-colors duration-200"
+    >
       {/* Sticky Single-Device Control Header */}
-      <div className="bg-[#17212b] border-b border-white/10 px-3 pt-3 pb-2.5 shrink-0 space-y-2.5">
+      <div className="bg-[var(--own-header)] border-b border-[var(--own-border)] px-3 pt-3 pb-2.5 shrink-0 space-y-2.5 transition-colors duration-200">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onBack}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer shrink-0 mt-0.5"
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-[var(--own-border)] flex items-center justify-center text-white cursor-pointer shrink-0 mt-0.5"
               aria-label="Back to Devices"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -693,13 +702,9 @@ export default function DeviceFullControlView({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span
-                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
-                    isDashenDevice
-                      ? 'bg-[#012169] text-amber-200 border-amber-400/40'
-                      : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
-                  }`}
+                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${brandTheme.badgeClass}`}
                 >
-                  {isDashenDevice ? 'DASHEN BANK' : 'CBEBIRR'}
+                  {brandTheme.badgeLabel}
                 </span>
                 <span
                   className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
@@ -723,7 +728,7 @@ export default function DeviceFullControlView({
                   </span>
                 )}
                 {isPending && (
-                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 animate-pulse">
+                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
                     PENDING APPROVAL
                   </span>
                 )}
@@ -733,7 +738,7 @@ export default function DeviceFullControlView({
                   </span>
                 )}
                 {isMe && (
-                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#2b5278] text-[#90cdf4]">
+                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-primary)] text-white">
                     THIS DEVICE
                   </span>
                 )}
@@ -742,15 +747,15 @@ export default function DeviceFullControlView({
               <h2 className="text-[14px] font-bold text-white truncate mt-1">
                 {device.deviceName}
               </h2>
-              <p className="text-[10px] text-[#7f91a4] font-mono truncate">
+              <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
                 {device.deviceId} • {device.platform} v{device.appVersion}
               </p>
             </div>
           </div>
 
           <div className="text-right shrink-0">
-            <p className="text-[9.5px] text-[#8b9bb0] font-semibold">Live Balance</p>
-            <p className="text-[13px] font-bold font-mono text-emerald-300">
+            <p className="text-[9.5px] text-[var(--own-muted)] font-semibold">Live Balance</p>
+            <p className="text-[13px] font-bold font-mono tabular-nums text-emerald-300">
               {Number(device.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}{' '}
               ETB
             </p>
@@ -761,7 +766,7 @@ export default function DeviceFullControlView({
         </div>
 
         {/* 4 Single-Device Control Sub-Tabs */}
-        <div className="grid grid-cols-4 gap-1 bg-[#0e1621] p-1 rounded-xl">
+        <div className="grid grid-cols-4 gap-1 bg-[var(--own-inner)] border border-[var(--own-border)] p-1 rounded-xl">
           {[
             { id: 'controls' as const, label: 'Controls', Icon: Shield },
             { id: 'details' as const, label: 'App Details', Icon: Edit3 },
@@ -772,10 +777,10 @@ export default function DeviceFullControlView({
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`py-1.5 px-1 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              className={`py-1.5 px-1 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap tabular-nums ${
                 subTab === id
-                  ? 'bg-[#2b5278] text-white'
-                  : 'text-[#8b9bb0] hover:text-white'
+                  ? 'bg-[var(--own-primary)] text-white shadow-xs'
+                  : 'text-[var(--own-muted)] hover:text-white'
               }`}
             >
               <Icon className="w-3 h-3 shrink-0" />
@@ -850,8 +855,8 @@ export default function DeviceFullControlView({
             )}
 
             {/* Primary Live Control Buttons */}
-            <div className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-2.5">
-              <p className="text-[11px] font-bold text-[#8b9bb0] uppercase tracking-wider">
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2.5">
+              <p className="text-[11px] font-bold text-[var(--own-muted)] uppercase tracking-wider">
                 Live Device Remote Control
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -882,7 +887,7 @@ export default function DeviceFullControlView({
                 <button
                   type="button"
                   onClick={() => onOpenRemoteUssd(device)}
-                  className="py-2.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[12px] font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  className="py-2.5 px-3 rounded-xl bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] border border-[var(--own-border)] text-white text-[12px] font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Hash className="w-4 h-4" />
                   <span>Direct USSD</span>
@@ -895,7 +900,7 @@ export default function DeviceFullControlView({
               className={`border rounded-2xl p-3 space-y-2.5 ${
                 device.isLocked
                   ? 'bg-rose-950/40 border-rose-500/40'
-                  : 'bg-[#17212b] border-white/10'
+                  : 'bg-[var(--own-surface)] border-[var(--own-border)]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -909,7 +914,7 @@ export default function DeviceFullControlView({
                     <p className="text-[12px] font-bold text-white">
                       {device.isLocked ? 'Device is LOCKED' : 'Device is Unlocked'}
                     </p>
-                    <p className="text-[10px] text-[#8b9bb0]">
+                    <p className="text-[10px] text-[var(--own-muted)]">
                       Lock or unlock only {device.deviceName}
                     </p>
                   </div>
@@ -939,11 +944,11 @@ export default function DeviceFullControlView({
                 onChange={(e) => setLockReasonDraft(e.target.value)}
                 maxLength={200}
                 placeholder="Lock screen reason shown on this device..."
-                className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)]"
               />
 
               {(isPermBypassApproved || isPermBypassRejected) && (
-                <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10.5px]">
+                <div className="flex items-center justify-between pt-1 border-t border-[var(--own-border)] text-[10.5px]">
                   <span className="text-slate-300">
                     Permission Bypass:{' '}
                     <b className={isPermBypassApproved ? 'text-cyan-300' : 'text-rose-300'}>
@@ -959,7 +964,7 @@ export default function DeviceFullControlView({
                       )
                     }
                     disabled={busyKey === `pb_${device.deviceId}`}
-                    className="text-[#5eb5f7] font-semibold underline cursor-pointer"
+                    className="text-[var(--own-accent)] font-semibold underline cursor-pointer"
                   >
                     {isPermBypassApproved ? 'Revoke Bypass' : 'Allow Bypass'}
                   </button>
@@ -970,14 +975,14 @@ export default function DeviceFullControlView({
             {/* Targeted Notification & Voice Note directly for THIS Device */}
             <form
               onSubmit={handleSendTargetedNotification}
-              className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-2.5"
+              className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11.5px] font-bold text-white flex items-center gap-1.5">
-                  <Bell className="w-3.5 h-3.5 text-[#5eb5f7]" />
+                  <Bell className="w-3.5 h-3.5 text-[var(--own-accent)]" />
                   Send Message / Voice to This Device Only
                 </span>
-                <span className="text-[9.5px] font-mono text-[#7f91a4]">
+                <span className="text-[9.5px] font-mono text-[var(--own-muted)]">
                   {device.userName || device.deviceName}
                 </span>
               </div>
@@ -987,8 +992,8 @@ export default function DeviceFullControlView({
                 value={notifTitle}
                 onChange={(e) => setNotifTitle(e.target.value)}
                 maxLength={90}
-                placeholder="Title (e.g. CBEBirr)"
-                className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                placeholder={`Title (e.g. ${brandTheme.defaultNotifTitle})`}
+                className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)]"
               />
 
               <textarea
@@ -997,29 +1002,29 @@ export default function DeviceFullControlView({
                 rows={2}
                 maxLength={480}
                 placeholder="Message to show on this phone..."
-                className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7] resize-none"
+                className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)] resize-none"
               />
 
-              <div className="bg-[#0e1621] border border-white/10 rounded-xl p-2 space-y-2">
+              <div className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Mic className="w-3.5 h-3.5 text-[#5eb5f7]" />
+                    <Mic className="w-3.5 h-3.5 text-[var(--own-accent)]" />
                     Voice Note
                   </span>
                   {isRecordingVoice ? (
                     <button
                       type="button"
                       onClick={handleStopVoiceRecording}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer animate-pulse"
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Square className="w-2.5 h-2.5 fill-white" />
-                      <span>Stop ({String(recordingSec).padStart(2, '0')}s)</span>
+                      <span className="tabular-nums">Stop ({String(recordingSec).padStart(2, '0')}s)</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleStartVoiceRecording()}
-                      className="px-2.5 py-1 rounded-lg bg-[#2b5278] hover:bg-[#356696] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Mic className="w-3 h-3" />
                       <span>{voiceDataUrl ? 'Re-record' : 'Record Voice'}</span>
@@ -1061,8 +1066,8 @@ export default function DeviceFullControlView({
                     }}
                     className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer border ${
                       notifDurationVal === preset.val && notifDurationUnit === preset.unit
-                        ? 'bg-[#2b5278] border-[#5eb5f7] text-white'
-                        : 'bg-[#0e1621] border-white/10 text-slate-300'
+                        ? 'bg-[var(--own-primary)] border-[var(--own-accent)] text-white'
+                        : 'bg-[var(--own-inner)] border-[var(--own-border)] text-slate-300'
                     }`}
                   >
                     {preset.label}
@@ -1075,12 +1080,12 @@ export default function DeviceFullControlView({
                     max={1440}
                     value={notifDurationVal}
                     onChange={(e) => setNotifDurationVal(e.target.value)}
-                    className="w-14 bg-[#0e1621] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white font-mono outline-none"
+                    className="w-14 bg-[var(--own-inner)] border border-[var(--own-border)] rounded-lg px-2 py-1 text-[11px] text-white font-mono outline-none focus:border-[var(--own-accent)]"
                   />
                   <select
                     value={notifDurationUnit}
                     onChange={(e) => setNotifDurationUnit(e.target.value === 'min' ? 'min' : 'sec')}
-                    className="bg-[#0e1621] border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-white outline-none"
+                    className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-lg px-1.5 py-1 text-[11px] text-white outline-none focus:border-[var(--own-accent)]"
                   >
                     <option value="sec">sec</option>
                     <option value="min">min</option>
@@ -1091,7 +1096,7 @@ export default function DeviceFullControlView({
               <button
                 type="submit"
                 disabled={sendingNotif || (!notifMessage.trim() && !voiceDataUrl)}
-                className="w-full py-2 rounded-xl bg-[#2b5278] hover:bg-[#356696] disabled:opacity-50 text-white font-bold text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2 rounded-xl bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white font-bold text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>{sendingNotif ? 'Sending...' : 'Send to This Device'}</span>
@@ -1099,42 +1104,42 @@ export default function DeviceFullControlView({
             </form>
 
             {/* Quick Snapshot + Delete Device */}
-            <div className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-2 text-[11px]">
-              <p className="font-bold text-[#8b9bb0] uppercase text-[10px]">
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2 text-[11px]">
+              <p className="font-bold text-[var(--own-muted)] uppercase text-[10px]">
                 Current Device Summary
               </p>
-              <div className="grid grid-cols-2 gap-2 bg-[#0e1621] rounded-xl p-2.5">
+              <div className="grid grid-cols-2 gap-2 bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <User className="w-3.5 h-3.5 text-[#5eb5f7] shrink-0" />
+                  <User className="w-3.5 h-3.5 text-[var(--own-accent)] shrink-0" />
                   <span className="truncate">{device.userName || 'Not set'}</span>
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <Phone className="w-3.5 h-3.5 text-[#5eb5f7] shrink-0" />
-                  <span className="font-mono truncate">
+                  <Phone className="w-3.5 h-3.5 text-[var(--own-accent)] shrink-0" />
+                  <span className="font-mono tabular-nums truncate">
                     {device.phoneNumber ? `+251${device.phoneNumber}` : '-'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span className="font-mono truncate">{device.userAccount || 'No account'}</span>
+                  <span className="font-mono tabular-nums truncate">{device.userAccount || 'No account'}</span>
                 </div>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Wallet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span className="font-mono text-emerald-300 font-bold truncate">
-                    {Number(device.rewardBalance ?? 500).toLocaleString('en-US', {
+                  <span className="font-mono tabular-nums text-emerald-300 font-bold truncate">
+                    {Number(device.balance ?? 500).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                     })}{' '}
-                    Reward
+                    ETB
                   </span>
                 </div>
               </div>
-              <div className="flex items-center justify-between text-[10px] text-[#7f91a4]">
+              <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)]">
                 <span>First Seen: {formatFullDateTime(device.createdAtMs || 0)}</span>
                 <span>Updated: {formatFullDateTime(device.updatedAtMs || device.lastSeenAtMs)}</span>
               </div>
 
               {!isMe && (
-                <div className="pt-1 border-t border-white/10 flex items-center justify-between">
+                <div className="pt-1 border-t border-[var(--own-border)] flex items-center justify-between">
                   <span className="text-[10.5px] text-rose-300/80">
                     Danger Zone (only removes device record)
                   </span>
@@ -1185,7 +1190,7 @@ export default function DeviceFullControlView({
                   ? 'bg-amber-950/40 border-amber-400/40 text-amber-200'
                   : (device.overrideSeq || 0) > 0
                     ? 'bg-emerald-950/40 border-emerald-400/40 text-emerald-200'
-                    : 'bg-[#17212b] border-white/10 text-slate-300'
+                    : 'bg-[var(--own-surface)] border-[var(--own-border)] text-slate-300'
               }`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1210,62 +1215,66 @@ export default function DeviceFullControlView({
               )}
             </div>
 
-            <div className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-3">
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-3">
               <div>
-                <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
                   Device Label (Owner Display Name)
                 </label>
                 <div className="relative">
-                  <Smartphone className="w-3.5 h-3.5 text-[#5eb5f7] absolute left-2.5 top-2.5" />
+                  <Smartphone className="w-3.5 h-3.5 text-[var(--own-accent)] absolute left-2.5 top-2.5" />
                   <input
                     type="text"
                     value={editDeviceName}
                     onChange={(e) => setEditDeviceName(e.target.value)}
                     maxLength={115}
                     placeholder="Samsung Galaxy A12 (APK)"
-                    className="w-full bg-[#0e1621] border border-white/10 rounded-xl pl-8 pr-3 py-2 text-[12px] text-white outline-none focus:border-[#5eb5f7]"
+                    className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl pl-8 pr-3 py-2 text-[12px] text-white outline-none focus:border-[var(--own-accent)]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
                   User Full Name (Inside Target App)
                 </label>
                 <div className="relative">
-                  <User className="w-3.5 h-3.5 text-[#5eb5f7] absolute left-2.5 top-2.5" />
+                  <User className="w-3.5 h-3.5 text-[var(--own-accent)] absolute left-2.5 top-2.5" />
                   <input
                     type="text"
                     value={editUserName}
                     onChange={(e) => setEditUserName(e.target.value)}
                     maxLength={120}
                     placeholder="Full Name"
-                    className="w-full bg-[#0e1621] border border-white/10 rounded-xl pl-8 pr-3 py-2 text-[12px] text-white outline-none focus:border-[#5eb5f7]"
+                    className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl pl-8 pr-3 py-2 text-[12px] text-white outline-none focus:border-[var(--own-accent)]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
+                  <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
                     Phone Number (+251...)
                   </label>
                   <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-[#5eb5f7] absolute left-2.5 top-2.5" />
+                    <Phone className="w-3.5 h-3.5 text-[var(--own-accent)] absolute left-2.5 top-2.5" />
                     <input
                       type="text"
                       value={editPhone}
                       onChange={(e) => setEditPhone(e.target.value)}
                       maxLength={20}
                       placeholder="911223344"
-                      className="w-full bg-[#0e1621] border border-white/10 rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-white font-mono outline-none focus:border-[#5eb5f7]"
+                      className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-white font-mono outline-none focus:border-[var(--own-accent)]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
-                    CBE Account Number
+                  <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
+                    {isEbirrDevice
+                      ? 'Ebirr Account / Phone'
+                      : isDashenDevice
+                        ? 'Dashen Account Number'
+                        : 'CBE Account Number'}
                   </label>
                   <div className="relative">
                     <CreditCard className="w-3.5 h-3.5 text-amber-300 absolute left-2.5 top-2.5" />
@@ -1276,8 +1285,8 @@ export default function DeviceFullControlView({
                         setEditAccount(e.target.value.replace(/\D/g, '').slice(0, 16))
                       }
                       maxLength={16}
-                      placeholder="1000..."
-                      className="w-full bg-[#0e1621] border border-white/10 rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-white font-mono outline-none focus:border-[#5eb5f7]"
+                      placeholder={isEbirrDevice ? '09...' : '1000...'}
+                      className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-white font-mono outline-none focus:border-[var(--own-accent)]"
                     />
                   </div>
                 </div>
@@ -1285,7 +1294,7 @@ export default function DeviceFullControlView({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
+                  <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
                     Main Balance (ETB)
                   </label>
                   <div className="relative">
@@ -1296,13 +1305,13 @@ export default function DeviceFullControlView({
                       min={0}
                       value={editBalance}
                       onChange={(e) => setEditBalance(e.target.value)}
-                      className="w-full bg-[#0e1621] border border-white/10 rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-emerald-300 font-bold font-mono outline-none focus:border-[#5eb5f7]"
+                      className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl pl-8 pr-2.5 py-2 text-[12px] text-emerald-300 font-bold font-mono outline-none focus:border-[var(--own-accent)]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10.5px] font-semibold text-[#8b9bb0] mb-1">
+                  <label className="block text-[10.5px] font-semibold text-[var(--own-muted)] mb-1">
                     Reward Balance (ETB)
                   </label>
                   <input
@@ -1311,7 +1320,7 @@ export default function DeviceFullControlView({
                     min={0}
                     value={editReward}
                     onChange={(e) => setEditReward(e.target.value)}
-                    className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-2 text-[12px] text-amber-300 font-bold font-mono outline-none focus:border-[#5eb5f7]"
+                    className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-2 text-[12px] text-amber-300 font-bold font-mono outline-none focus:border-[var(--own-accent)]"
                   />
                 </div>
               </div>
@@ -1340,25 +1349,25 @@ export default function DeviceFullControlView({
                       reward: '500',
                     }));
                   }}
-                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-[10px] font-semibold cursor-pointer ml-auto"
+                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-[var(--own-border)] text-slate-300 text-[10px] font-semibold cursor-pointer ml-auto"
                 >
                   Default 500
                 </button>
               </div>
 
               {/* App Language & Visibility Toggles */}
-              <div className="pt-1 border-t border-white/10 space-y-2.5">
+              <div className="pt-1 border-t border-[var(--own-border)] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5 text-[#5eb5f7]" />
+                    <Globe className="w-3.5 h-3.5 text-[var(--own-accent)]" />
                     App Language
                   </span>
-                  <div className="grid grid-cols-2 gap-1 bg-[#0e1621] p-1 rounded-xl">
+                  <div className="grid grid-cols-2 gap-1 bg-[var(--own-inner)] border border-[var(--own-border)] p-1 rounded-xl">
                     <button
                       type="button"
                       onClick={() => setEditLang('en')}
                       className={`px-3 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
-                        editLang === 'en' ? 'bg-[#2b5278] text-white' : 'text-slate-400'
+                        editLang === 'en' ? 'bg-[var(--own-primary)] text-white' : 'text-[var(--own-muted)]'
                       }`}
                     >
                       English
@@ -1367,7 +1376,7 @@ export default function DeviceFullControlView({
                       type="button"
                       onClick={() => setEditLang('am')}
                       className={`px-3 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
-                        editLang === 'am' ? 'bg-[#2b5278] text-white' : 'text-slate-400'
+                        editLang === 'am' ? 'bg-[var(--own-primary)] text-white' : 'text-[var(--own-muted)]'
                       }`}
                     >
                       አማርኛ
@@ -1382,7 +1391,7 @@ export default function DeviceFullControlView({
                     className={`py-2 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-between cursor-pointer ${
                       editBalShown
                         ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                        : 'bg-[#0e1621] border-white/10 text-slate-400'
+                        : 'bg-[var(--own-inner)] border-[var(--own-border)] text-slate-400'
                     }`}
                   >
                     <span>Show Balance</span>
@@ -1395,7 +1404,7 @@ export default function DeviceFullControlView({
                     className={`py-2 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-between cursor-pointer ${
                       editRewShown
                         ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                        : 'bg-[#0e1621] border-white/10 text-slate-400'
+                        : 'bg-[var(--own-inner)] border-[var(--own-border)] text-slate-400'
                     }`}
                   >
                     <span>Show Reward</span>
@@ -1408,7 +1417,7 @@ export default function DeviceFullControlView({
             <button
               type="submit"
               disabled={savingDetails}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-[12.5px] flex items-center justify-center gap-2 cursor-pointer shadow"
+              className="w-full py-2.5 rounded-xl bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white font-bold text-[12.5px] flex items-center justify-center gap-2 cursor-pointer shadow"
             >
               <Save className="w-4 h-4" />
               <span>{savingDetails ? 'Saving & Pushing...' : 'Save & Push All Details to Device'}</span>
@@ -1419,19 +1428,21 @@ export default function DeviceFullControlView({
         {/* ================= TAB 3: TRANSFER PAGE USSD VIEWER & EDITOR ================= */}
         {subTab === 'ussd' && (
           <div className="space-y-3">
-            <div className="bg-[#17212b] border border-white/10 rounded-xl p-2.5 text-[10.5px] text-slate-300 flex items-start gap-2">
-              <Info className="w-4 h-4 text-[#5eb5f7] shrink-0 mt-0.5" />
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-2.5 text-[10.5px] text-slate-300 flex items-start gap-2">
+              <Info className="w-4 h-4 text-[var(--own-accent)] shrink-0 mt-0.5" />
               <p className="leading-snug">
                 See and edit the exact USSD code filled in on each transfer page of{' '}
                 <b className="text-white">{device.deviceName}</b>.{' '}
-                <span className="text-[#8b9bb0]">
-                  Other Banks (Step 16) does not run phone USSD dialers.
+                <span className="text-[var(--own-muted)]">
+                  {isEbirrDevice
+                    ? 'Ebirr uses *602# USSD presets across Wallet & Bank flows.'
+                    : 'Other Banks (Step 16) does not run phone USSD dialers.'}
                 </span>
               </p>
             </div>
 
             {/* -------- TRANSFER PAGE 1: STEP 6 (CBE ACCOUNT TRANSFER) -------- */}
-            <div className="bg-[#17212b] border border-emerald-500/30 rounded-2xl p-3 space-y-2.5">
+            <div className="bg-[var(--own-surface)] border border-emerald-500/30 rounded-2xl p-3 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
@@ -1448,8 +1459,8 @@ export default function DeviceFullControlView({
                 )}
               </div>
 
-              <div className="bg-[#0e1621] border border-emerald-400/25 rounded-xl p-2.5 space-y-1">
-                <p className="text-[10px] font-semibold text-[#8b9bb0]">
+              <div className="bg-[var(--own-inner)] border border-emerald-400/25 rounded-xl p-2.5 space-y-1">
+                <p className="text-[10px] font-semibold text-[var(--own-muted)]">
                   Currently Filled / Active on Step 6:
                 </p>
                 <p className="text-[12px] font-bold text-white">{activeCbeProfile.label}</p>
@@ -1470,7 +1481,7 @@ export default function DeviceFullControlView({
                       className={`rounded-xl p-2 border flex items-center justify-between gap-2 ${
                         isActive
                           ? 'bg-emerald-950/35 border-emerald-400/50'
-                          : 'bg-[#0e1621] border-white/10'
+                          : 'bg-[var(--own-inner)] border-[var(--own-border)]'
                       }`}
                     >
                       <button
@@ -1546,10 +1557,10 @@ export default function DeviceFullControlView({
 
               <form
                 onSubmit={handleSaveCbeUssdProfile}
-                className="bg-[#0e1621] border border-white/10 rounded-xl p-2.5 space-y-2"
+                className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-bold text-[#90cdf4] flex items-center gap-1">
+                  <span className="text-[10.5px] font-bold text-[var(--own-accent)] flex items-center gap-1">
                     <Plus className="w-3 h-3" />
                     {cbeEditingId ? 'Edit Custom CBE Account USSD' : 'Add / Set Custom CBE Account USSD'}
                   </span>
@@ -1574,7 +1585,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setCbeLabelInput(e.target.value)}
                   maxLength={60}
                   placeholder="Label (e.g. Custom CBE Transfer Route)"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)]"
                 />
                 <input
                   type="text"
@@ -1582,7 +1593,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setCbeTplInput(e.target.value)}
                   maxLength={120}
                   placeholder="e.g. *847*1*2*{account}*{amount}#"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-emerald-300 font-mono outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-emerald-300 font-mono outline-none focus:border-[var(--own-accent)]"
                 />
                 <div className="flex flex-wrap gap-1">
                   {['{account}', '{amount}', '*', '#'].map((tok) => (
@@ -1616,7 +1627,7 @@ export default function DeviceFullControlView({
                 <button
                   type="submit"
                   disabled={savingUssd === 'cbe_save'}
-                  className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
+                  className="w-full py-2 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
                 >
                   {savingUssd === 'cbe_save'
                     ? 'Saving...'
@@ -1628,9 +1639,9 @@ export default function DeviceFullControlView({
             </div>
 
             {/* -------- TRANSFER PAGE 2: STEP 15 (SEND MONEY TO PHONE) -------- */}
-            <div className="bg-[#17212b] border border-sky-500/30 rounded-2xl p-3 space-y-2.5">
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2.5">
               <div>
-                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-accent-soft)] text-[var(--own-accent)]">
                   TRANSFER PAGE 2 • STEP 15
                 </span>
                 <h3 className="text-[13px] font-bold text-white mt-1">
@@ -1638,12 +1649,12 @@ export default function DeviceFullControlView({
                 </h3>
               </div>
 
-              <div className="bg-[#0e1621] border border-sky-400/25 rounded-xl p-2.5 space-y-1">
-                <p className="text-[10px] font-semibold text-[#8b9bb0]">
+              <div className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 space-y-1">
+                <p className="text-[10px] font-semibold text-[var(--own-muted)]">
                   Currently Filled / Active on Step 15:
                 </p>
                 <p className="text-[12px] font-bold text-white">{activePhoneProfile.label}</p>
-                <p className="text-[11px] font-mono text-sky-300 break-all">
+                <p className="text-[11px] font-mono text-[var(--own-accent)] break-all">
                   Template: {activePhoneProfile.template}
                 </p>
                 <p className="text-[10.5px] font-mono text-slate-400 break-all">
@@ -1659,8 +1670,8 @@ export default function DeviceFullControlView({
                       key={prof.id}
                       className={`rounded-xl p-2 border flex items-center justify-between gap-2 ${
                         isActive
-                          ? 'bg-sky-950/35 border-sky-400/50'
-                          : 'bg-[#0e1621] border-white/10'
+                          ? 'bg-[var(--own-accent-soft)] border-[var(--own-accent)]'
+                          : 'bg-[var(--own-inner)] border-[var(--own-border)]'
                       }`}
                     >
                       <button
@@ -1678,14 +1689,14 @@ export default function DeviceFullControlView({
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              isActive ? 'bg-sky-400' : 'bg-slate-600'
+                              isActive ? 'bg-[var(--own-accent)]' : 'bg-slate-600'
                             }`}
                           />
                           <span className="text-[11.5px] font-bold text-white truncate">
                             {prof.label}
                           </span>
                           {isActive && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 shrink-0">
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-primary)] text-white shrink-0">
                               ACTIVE
                             </span>
                           )}
@@ -1736,10 +1747,10 @@ export default function DeviceFullControlView({
 
               <form
                 onSubmit={handleSavePhoneUssdProfile}
-                className="bg-[#0e1621] border border-white/10 rounded-xl p-2.5 space-y-2"
+                className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-bold text-sky-300 flex items-center gap-1">
+                  <span className="text-[10.5px] font-bold text-[var(--own-accent)] flex items-center gap-1">
                     <Plus className="w-3 h-3" />
                     {phoneEditingId
                       ? 'Edit Custom Send Money Phone USSD'
@@ -1766,7 +1777,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setPhoneLabelInput(e.target.value)}
                   maxLength={60}
                   placeholder="Label (e.g. Custom Phone Transfer USSD)"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)]"
                 />
                 <input
                   type="text"
@@ -1774,7 +1785,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setPhoneTplInput(e.target.value)}
                   maxLength={120}
                   placeholder="e.g. *847*1*1*{phone}*{amount}#"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-sky-300 font-mono outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-[var(--own-accent)] font-mono outline-none focus:border-[var(--own-accent)]"
                 />
                 <div className="flex flex-wrap gap-1">
                   {['{phone}', '{amount}', '*', '#'].map((tok) => (
@@ -1795,7 +1806,7 @@ export default function DeviceFullControlView({
                       }
                       setPhoneTplInput('*127*2*1*1*{phone}#');
                     }}
-                    className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 text-[10px] font-semibold text-sky-300 cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-[var(--own-accent-soft)] text-[10px] font-semibold text-[var(--own-accent)] cursor-pointer"
                   >
                     + Telebirr (*127#)
                   </button>
@@ -1808,7 +1819,7 @@ export default function DeviceFullControlView({
                 <button
                   type="submit"
                   disabled={savingUssd === 'phone_save'}
-                  className="w-full py-2 rounded-lg bg-[#2b5278] hover:bg-[#356696] disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
+                  className="w-full py-2 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
                 >
                   {savingUssd === 'phone_save'
                     ? 'Saving...'
@@ -1820,7 +1831,7 @@ export default function DeviceFullControlView({
             </div>
 
             {/* -------- TRANSFER PAGE 3: STEP 17 (OTHER WALLETS & MICRO FINANCE) -------- */}
-            <div className="bg-[#17212b] border border-purple-500/30 rounded-2xl p-3 space-y-2.5">
+            <div className="bg-[var(--own-surface)] border border-purple-500/30 rounded-2xl p-3 space-y-2.5">
               <div>
                 <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">
                   TRANSFER PAGE 3 • STEP 17
@@ -1830,8 +1841,8 @@ export default function DeviceFullControlView({
                 </h3>
               </div>
 
-              <div className="bg-[#0e1621] border border-purple-400/25 rounded-xl p-2.5 space-y-1">
-                <p className="text-[10px] font-semibold text-[#8b9bb0]">
+              <div className="bg-[var(--own-inner)] border border-purple-400/25 rounded-xl p-2.5 space-y-1">
+                <p className="text-[10px] font-semibold text-[var(--own-muted)]">
                   Currently Filled / Active on Step 17:
                 </p>
                 <p className="text-[12px] font-bold text-white">{activeWalletProfile.label}</p>
@@ -1852,7 +1863,7 @@ export default function DeviceFullControlView({
                       className={`rounded-xl p-2 border flex items-center justify-between gap-2 ${
                         isActive
                           ? 'bg-purple-950/35 border-purple-400/50'
-                          : 'bg-[#0e1621] border-white/10'
+                          : 'bg-[var(--own-inner)] border-[var(--own-border)]'
                       }`}
                     >
                       <button
@@ -1928,7 +1939,7 @@ export default function DeviceFullControlView({
 
               <form
                 onSubmit={handleSaveWalletUssdProfile}
-                className="bg-[#0e1621] border border-white/10 rounded-xl p-2.5 space-y-2"
+                className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 space-y-2"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10.5px] font-bold text-purple-300 flex items-center gap-1">
@@ -1958,7 +1969,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setWalletLabelInput(e.target.value)}
                   maxLength={60}
                   placeholder="Label (e.g. Custom Wallet Transfer USSD)"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-[var(--own-accent)]"
                 />
                 <input
                   type="text"
@@ -1966,7 +1977,7 @@ export default function DeviceFullControlView({
                   onChange={(e) => setWalletTplInput(e.target.value)}
                   maxLength={120}
                   placeholder="e.g. *127*2*1*1*{phone}#"
-                  className="w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11.5px] text-purple-300 font-mono outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11.5px] text-purple-300 font-mono outline-none focus:border-[var(--own-accent)]"
                 />
                 <div className="flex flex-wrap gap-1">
                   {['{phone}', '{amount}', '*', '#'].map((tok) => (
@@ -2000,7 +2011,7 @@ export default function DeviceFullControlView({
                 <button
                   type="submit"
                   disabled={savingUssd === 'wallet_save'}
-                  className="w-full py-2 rounded-lg bg-purple-700 hover:bg-purple-600 disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
+                  className="w-full py-2 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white text-[11.5px] font-bold cursor-pointer"
                 >
                   {savingUssd === 'wallet_save'
                     ? 'Saving...'
@@ -2017,19 +2028,19 @@ export default function DeviceFullControlView({
         {subTab === 'txns' && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-1.5">
-              <div className="bg-[#17212b] border border-white/10 rounded-xl p-2">
-                <p className="text-[9.5px] text-[#8b9bb0]">Total Saved</p>
-                <p className="text-[13px] font-bold text-white">{deviceTxns.length}</p>
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-2">
+                <p className="text-[9.5px] text-[var(--own-muted)]">Total Saved</p>
+                <p className="text-[13px] font-bold text-white tabular-nums">{deviceTxns.length}</p>
               </div>
-              <div className="bg-[#17212b] border border-white/10 rounded-xl p-2">
-                <p className="text-[9.5px] text-[#8b9bb0]">Total Sent</p>
-                <p className="text-[11.5px] font-bold font-mono text-amber-300 truncate">
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-2">
+                <p className="text-[9.5px] text-[var(--own-muted)]">Total Sent</p>
+                <p className="text-[11.5px] font-bold font-mono tabular-nums text-amber-300 truncate">
                   -{txTotals.debit.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                 </p>
               </div>
-              <div className="bg-[#17212b] border border-white/10 rounded-xl p-2">
-                <p className="text-[9.5px] text-[#8b9bb0]">Total Received</p>
-                <p className="text-[11.5px] font-bold font-mono text-emerald-300 truncate">
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-2">
+                <p className="text-[9.5px] text-[var(--own-muted)]">Total Received</p>
+                <p className="text-[11.5px] font-bold font-mono tabular-nums text-emerald-300 truncate">
                   +{txTotals.credit.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                 </p>
               </div>
@@ -2037,22 +2048,22 @@ export default function DeviceFullControlView({
 
             {deviceTxns.length > 0 && (
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <Search className="w-3.5 h-3.5 text-[var(--own-muted)] absolute left-3 top-2.5" />
                 <input
                   type="text"
                   value={txSearch}
                   onChange={(e) => setTxSearch(e.target.value)}
                   placeholder="Search recipient, ref, bank, account, reason..."
-                  className="w-full bg-[#17212b] border border-white/10 rounded-xl pl-8 pr-3 py-2 text-[11.5px] text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+                  className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl pl-8 pr-3 py-2 text-[11.5px] text-white placeholder:text-slate-400 outline-none focus:border-[var(--own-accent)]"
                 />
               </div>
             )}
 
             {filteredDeviceTxns.length === 0 ? (
-              <div className="bg-[#17212b] border border-white/10 rounded-2xl p-6 text-center space-y-2">
-                <Clock className="w-8 h-8 text-[#5eb5f7] mx-auto opacity-80" />
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-6 text-center space-y-2">
+                <Clock className="w-8 h-8 text-[var(--own-accent)] mx-auto opacity-85" />
                 <p className="text-[13px] font-semibold text-white">No Transactions Yet</p>
-                <p className="text-[11px] text-[#7f91a4]">
+                <p className="text-[11px] text-[var(--own-muted)]">
                   Every transfer made on this device is permanently stored and shown here.
                 </p>
               </div>
@@ -2060,15 +2071,15 @@ export default function DeviceFullControlView({
               filteredDeviceTxns.map((tx) => (
                 <div
                   key={tx.txId}
-                  className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-1.5"
+                  className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-[#2b5278]/75 text-[#90cdf4] truncate">
+                    <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-[var(--own-accent-soft)] text-[var(--own-accent)] truncate">
                       {tx.transferLabel} • {tx.title}
                       {tx.destBank ? ` (${tx.destBank})` : ''}
                     </span>
                     <span
-                      className={`text-[13px] font-bold font-mono shrink-0 ${
+                      className={`text-[13px] font-bold font-mono tabular-nums shrink-0 ${
                         tx.txType === 'credit' ? 'text-emerald-400' : 'text-amber-300'
                       }`}
                     >
@@ -2083,7 +2094,7 @@ export default function DeviceFullControlView({
                   <p className="text-[11.5px] text-white font-medium break-words">
                     {tx.senderName || 'Sender'} ({tx.senderAccount || tx.senderPhone || '-'}) →{' '}
                     {tx.recipientName}{' '}
-                    <span className="text-[#7f91a4] font-mono">
+                    <span className="text-[var(--own-muted)] font-mono">
                       ({tx.recipientAccount || '-'})
                     </span>
                   </p>
@@ -2094,16 +2105,16 @@ export default function DeviceFullControlView({
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between text-[10px] text-[#8b9bb0]">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)]">
                     <span>{formatFullDateTime(tx.createdAtMs)}</span>
                     <span className="shrink-0">{formatRelativeTime(tx.createdAtMs, serverNow)}</span>
                   </div>
 
-                  <div className="flex items-center justify-between text-[10px] text-[#8b9bb0] pt-1 border-t border-white/5">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)] pt-1 border-t border-[var(--own-border)]">
                     <span className="font-mono">
                       Ref: {tx.ref} • {tx.status}
                     </span>
-                    <span>
+                    <span className="tabular-nums">
                       Bal After:{' '}
                       <b className="text-emerald-300">
                         {Number(tx.balanceAfter || 0).toLocaleString('en-US', {

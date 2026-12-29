@@ -61,6 +61,13 @@ import {
   signOutOwner,
   testFirestoreConnection,
 } from '@/lib/firebase-client';
+import {
+  OWNER_BRAND_THEMES,
+  OwnerWorkspaceBrand,
+  detectDeviceBrand,
+  getBrandThemeCssVars,
+  getOwnerBrandTheme,
+} from '@/lib/owner-brand-theme';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { collection, onSnapshot, query } from 'firebase/firestore';
 
@@ -69,6 +76,7 @@ interface OwnerControlDashboardProps {
   onRemoteLockChange?: (locked: boolean, message: string) => void;
   standalone?: boolean;
   onLockSession?: () => void;
+  onActiveBrandChange?: (brand: OwnerWorkspaceBrand) => void;
 }
 
 const RAM_CONTROL_SNAPSHOT_KEY = 'ram_control_snapshot_v1';
@@ -77,6 +85,7 @@ const RAM_CONTROL_DELETED_KEY = 'ram_control_deleted_devices_v1';
 
 interface OwnerUiPrefs {
   activeTab?: 'devices' | 'transactions' | 'notify';
+  brandWorkspace?: OwnerWorkspaceBrand;
   deviceFilter?: string;
   deviceTabFilter?: 'all' | 'pending' | 'approved' | 'online';
   globalLockMsgInput?: string;
@@ -179,8 +188,10 @@ export default function OwnerControlDashboard({
   onRemoteLockChange,
   standalone = false,
   onLockSession,
+  onActiveBrandChange,
 }: OwnerControlDashboardProps) {
   const [activeTab, setActiveTab] = useState<'devices' | 'transactions' | 'notify'>('devices');
+  const [brandWorkspace, setBrandWorkspace] = useState<OwnerWorkspaceBrand>('all');
   const [snapshot, setSnapshot] = useState<OwnerDashboardSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [prefsHydrated, setPrefsHydrated] = useState<boolean>(false);
@@ -259,6 +270,14 @@ export default function OwnerControlDashboard({
         const rawPrefs = localStorage.getItem(RAM_CONTROL_PREFS_KEY);
         if (rawPrefs) {
           const prefs = JSON.parse(rawPrefs) as OwnerUiPrefs;
+          if (
+            prefs.brandWorkspace === 'all' ||
+            prefs.brandWorkspace === 'cbebirr' ||
+            prefs.brandWorkspace === 'ebirr' ||
+            prefs.brandWorkspace === 'dashen'
+          ) {
+            setBrandWorkspace(prefs.brandWorkspace);
+          }
           if (prefs.activeTab === 'devices' || prefs.activeTab === 'transactions' || prefs.activeTab === 'notify') {
             setActiveTab(prefs.activeTab);
           }
@@ -310,6 +329,7 @@ export default function OwnerControlDashboard({
     try {
       const prefs: OwnerUiPrefs = {
         activeTab,
+        brandWorkspace,
         deviceFilter,
         deviceTabFilter,
         globalLockMsgInput,
@@ -323,6 +343,7 @@ export default function OwnerControlDashboard({
   }, [
     prefsHydrated,
     activeTab,
+    brandWorkspace,
     deviceFilter,
     deviceTabFilter,
     globalLockMsgInput,
@@ -511,27 +532,41 @@ export default function OwnerControlDashboard({
     return counts;
   }, [snapshot]);
 
+  const brandCounts = useMemo(() => {
+    const counts = { all: devicesList.length, cbebirr: 0, ebirr: 0, dashen: 0 };
+    for (const d of devicesList) {
+      const b = detectDeviceBrand(d);
+      counts[b] += 1;
+    }
+    return counts;
+  }, [devicesList]);
+
+  const brandDevicesList = useMemo(() => {
+    if (brandWorkspace === 'all') return devicesList;
+    return devicesList.filter((d) => detectDeviceBrand(d) === brandWorkspace);
+  }, [devicesList, brandWorkspace]);
+
   const pendingCount = useMemo(
     () =>
-      devicesList.filter(
+      brandDevicesList.filter(
         (d) => d.approvalStatus === 'pending' || d.permissionBypassStatus === 'pending'
       ).length,
-    [devicesList]
+    [brandDevicesList]
   );
 
   const approvedCount = useMemo(
-    () => devicesList.filter((d) => (d.approvalStatus || 'approved') === 'approved').length,
-    [devicesList]
+    () => brandDevicesList.filter((d) => (d.approvalStatus || 'approved') === 'approved').length,
+    [brandDevicesList]
   );
 
   const onlineCount = useMemo(
-    () => devicesList.filter((d) => d.isOnline).length,
-    [devicesList]
+    () => brandDevicesList.filter((d) => d.isOnline).length,
+    [brandDevicesList]
   );
 
   const filteredDevicesList = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
-    return devicesList.filter((d) => {
+    return brandDevicesList.filter((d) => {
       const status = d.approvalStatus || 'approved';
       if (
         deviceTabFilter === 'pending' &&
@@ -548,13 +583,40 @@ export default function OwnerControlDashboard({
       }
       return true;
     });
-  }, [devicesList, deviceTabFilter, deviceSearch]);
+  }, [brandDevicesList, deviceTabFilter, deviceSearch]);
+
+  const brandTransactions = useMemo(() => {
+    const list = snapshot?.transactions || [];
+    if (brandWorkspace === 'all') return list;
+    return list.filter((t) => detectDeviceBrand(t) === brandWorkspace);
+  }, [snapshot, brandWorkspace]);
 
   const filteredTransactions = useMemo(() => {
-    const list = snapshot?.transactions || [];
-    if (deviceFilter === 'all') return list;
-    return list.filter((t) => t.deviceId === deviceFilter);
-  }, [snapshot, deviceFilter]);
+    if (deviceFilter === 'all') return brandTransactions;
+    return brandTransactions.filter((t) => t.deviceId === deviceFilter);
+  }, [brandTransactions, deviceFilter]);
+
+  const handleSelectWorkspaceBrand = useCallback(
+    (nextBrand: OwnerWorkspaceBrand) => {
+      setBrandWorkspace(nextBrand);
+      if (deviceFilter !== 'all') {
+        const target = devicesList.find((d) => d.deviceId === deviceFilter);
+        if (nextBrand !== 'all' && (!target || detectDeviceBrand(target) !== nextBrand)) {
+          setDeviceFilter('all');
+        }
+      }
+      if (notifTarget !== 'all') {
+        const target = devicesList.find((d) => d.deviceId === notifTarget);
+        if (nextBrand !== 'all' && (!target || detectDeviceBrand(target) !== nextBrand)) {
+          setNotifTarget('all');
+        }
+      }
+      if (notifTitle === 'CBEBirr' || notifTitle === 'Ebirr' || notifTitle === 'DashenBank') {
+        setNotifTitle(getOwnerBrandTheme(nextBrand).defaultNotifTitle);
+      }
+    },
+    [deviceFilter, devicesList, notifTarget, notifTitle]
+  );
 
   const handleGlobalLockToggle = async () => {
     const currentlyLocked = Boolean(snapshot?.globalConfig?.globalLocked);
@@ -961,12 +1023,26 @@ export default function OwnerControlDashboard({
     [selectedDeviceId, devicesList]
   );
 
+  const activeUiBrand: OwnerWorkspaceBrand = selectedDevice
+    ? detectDeviceBrand(selectedDevice)
+    : brandWorkspace;
+  const activeTheme = useMemo(() => getOwnerBrandTheme(activeUiBrand), [activeUiBrand]);
+  const brandCssVars = useMemo(() => getBrandThemeCssVars(activeTheme), [activeTheme]);
+
+  useEffect(() => {
+    onActiveBrandChange?.(activeUiBrand);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ram-control-brand-theme', { detail: activeUiBrand }));
+    }
+  }, [activeUiBrand, onActiveBrandChange]);
+
   return (
     <motion.div
       initial={standalone ? false : { opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       exit={standalone ? undefined : { opacity: 0, y: 16 }}
-      className="absolute inset-0 z-[96] bg-[#0e1621] text-slate-100 flex flex-col overflow-hidden select-none"
+      style={brandCssVars}
+      className="absolute inset-0 z-[96] bg-[var(--own-bg)] text-slate-100 flex flex-col overflow-hidden select-none transition-colors duration-200"
     >
       {showSettingsPage ? (
         <OwnerSettingsPage onBack={() => setShowSettingsPage(false)} />
@@ -1016,8 +1092,8 @@ export default function OwnerControlDashboard({
         </div>
       ) : (
         <>
-      {/* Telegram-style Header */}
-      <div className="bg-[#17212b] border-b border-white/10 px-3.5 pt-3 pb-2.5 shrink-0">
+      {/* Brand-Themed Command Header */}
+      <div className="bg-[var(--own-header)] border-b border-[var(--own-border)] px-3.5 pt-3 pb-2.5 shrink-0 transition-colors duration-200">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             {!standalone ? (
@@ -1030,19 +1106,30 @@ export default function OwnerControlDashboard({
                 <ArrowLeft className="w-4 h-4" />
               </button>
             ) : (
-              <div className="w-8 h-8 rounded-xl bg-[#2b5278]/60 border border-[#5eb5f7]/30 flex items-center justify-center text-[#5eb5f7] shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--own-accent-soft)] border border-[var(--own-border)] flex items-center justify-center text-[var(--own-accent)] shrink-0">
                 <Shield className="w-4 h-4" />
               </div>
             )}
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                {!standalone && <Shield className="w-4 h-4 text-[#5eb5f7] shrink-0" />}
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!standalone && <Shield className="w-4 h-4 text-[var(--own-accent)] shrink-0" />}
                 <h1 className="text-[14px] font-bold text-white truncate">
-                  {standalone ? 'Ram control' : 'Owner Command Center'}
+                  {brandWorkspace === 'all'
+                    ? standalone
+                      ? 'Ram control'
+                      : 'Owner Command Center'
+                    : `${activeTheme.label} Control`}
                 </h1>
+                {brandWorkspace !== 'all' && (
+                  <span
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap ${activeTheme.badgeClass}`}
+                  >
+                    {activeTheme.badgeLabel}
+                  </span>
+                )}
               </div>
-              <p className="text-[10.5px] text-[#7f91a4] truncate">
-                {onlineCount} online • {devicesList.length} devices •{' '}
+              <p className="text-[10.5px] text-[var(--own-muted)] truncate tabular-nums">
+                {onlineCount} online • {brandDevicesList.length} devices •{' '}
                 {snapshot?.storageMode === 'neon'
                   ? 'Neon Postgres Sync'
                   : snapshot?.storageMode === 'firestore'
@@ -1087,7 +1174,7 @@ export default function OwnerControlDashboard({
               }}
               title="Settings (Variables)"
               aria-label="Settings"
-              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-[#5eb5f7] cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-[var(--own-border)] flex items-center justify-center text-[var(--own-accent)] cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -1104,6 +1191,50 @@ export default function OwnerControlDashboard({
               </button>
             )}
           </div>
+        </div>
+
+        {/* App Brand Workspace Switcher (CBEBirr Purple • Ebirr Green • Dashen Navy) */}
+        <div className="grid grid-cols-4 gap-1 mt-2.5 bg-[var(--own-inner)] border border-[var(--own-border)] p-1 rounded-xl">
+          {(
+            [
+              { key: 'all' as const, label: 'All', count: brandCounts.all },
+              { key: 'cbebirr' as const, label: 'CBEBirr', count: brandCounts.cbebirr },
+              { key: 'ebirr' as const, label: 'Ebirr', count: brandCounts.ebirr },
+              { key: 'dashen' as const, label: 'Dashen', count: brandCounts.dashen },
+            ] as const
+          ).map((item) => {
+            const t = OWNER_BRAND_THEMES[item.key];
+            const isSelected = brandWorkspace === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleSelectWorkspaceBrand(item.key)}
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor: t.primaryBg,
+                        borderColor: t.accentHex,
+                      }
+                    : undefined
+                }
+                className={`min-h-[34px] px-1.5 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap border ${
+                  isSelected
+                    ? 'text-white shadow-xs'
+                    : 'bg-transparent border-transparent text-[var(--own-muted)] hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: t.swatchHex }}
+                />
+                <span className="truncate">{item.label}</span>
+                <span className="text-[9.5px] opacity-85 tabular-nums shrink-0">
+                  ({item.count})
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Status Toast inside dashboard */}
@@ -1136,7 +1267,7 @@ export default function OwnerControlDashboard({
           className={`mt-2.5 rounded-xl p-2.5 border transition-colors ${
             globalLocked
               ? 'bg-rose-950/50 border-rose-500/40'
-              : 'bg-[#202b36] border-white/10'
+              : 'bg-[var(--own-surface-alt)] border-[var(--own-border)]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -1150,7 +1281,7 @@ export default function OwnerControlDashboard({
                 <p className="text-[11.5px] font-bold text-white leading-tight">
                   {globalLocked ? 'GLOBAL LOCK: ACTIVE' : 'All Devices Open'}
                 </p>
-                <p className="text-[10px] text-[#8b9bb0] truncate">
+                <p className="text-[10px] text-[var(--own-muted)] truncate">
                   {globalLocked
                     ? 'Every device is blocked until unlocked'
                     : 'Tap to close/lock app on every connected phone'}
@@ -1162,7 +1293,7 @@ export default function OwnerControlDashboard({
               type="button"
               onClick={handleGlobalLockToggle}
               disabled={busyKey === 'global_lock'}
-              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors whitespace-nowrap ${
                 globalLocked
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                   : 'bg-rose-600 hover:bg-rose-500 text-white'
@@ -1179,12 +1310,12 @@ export default function OwnerControlDashboard({
             onChange={(e) => setGlobalLockMsgInput(e.target.value)}
             placeholder="Custom lock screen message..."
             maxLength={200}
-            className="mt-2 w-full bg-[#17212b] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+            className="mt-2 w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-400 outline-none focus:border-[var(--own-accent)]"
           />
         </div>
 
         {/* Cloud Storage Health & Backup/Restore Bar */}
-        <div className="mt-2 rounded-xl px-2.5 py-2 bg-[#131c26] border border-white/10 flex items-center justify-between gap-2">
+        <div className="mt-2 rounded-xl px-2.5 py-2 bg-[var(--own-inner)] border border-[var(--own-border)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Cloud
               className={`w-3.5 h-3.5 shrink-0 ${
@@ -1212,17 +1343,17 @@ export default function OwnerControlDashboard({
             <button
               type="button"
               onClick={handleExportSnapshot}
-              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
+              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-[var(--own-border)] text-[10px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
               title="Export all devices & transactions backup JSON"
             >
-              <Download className="w-3 h-3 text-[#5eb5f7]" />
+              <Download className="w-3 h-3 text-[var(--own-accent)]" />
               <span>Export</span>
             </button>
             <button
               type="button"
               disabled={busyKey === 'import_snap'}
               onClick={() => snapshotImportInputRef.current?.click()}
-              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-[var(--own-border)] text-[10px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               title="Import backup JSON into live server & cloud"
             >
               <Upload className="w-3 h-3 text-emerald-400" />
@@ -1231,42 +1362,42 @@ export default function OwnerControlDashboard({
           </div>
         </div>
 
-        {/* Telegram-style Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 mt-2.5 bg-[#0e1621] p-1 rounded-xl">
+        {/* Workspace Section Tabs */}
+        <div className="grid grid-cols-3 gap-1.5 mt-2.5 bg-[var(--own-inner)] border border-[var(--own-border)] p-1 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab('devices')}
-            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'devices'
-                ? 'bg-[#2b5278] text-white'
-                : 'text-[#8b9bb0] hover:text-white'
+                ? 'bg-[var(--own-primary)] text-white shadow-xs'
+                : 'text-[var(--own-muted)] hover:text-white'
             }`}
           >
-            <Smartphone className="w-3.5 h-3.5" />
-            <span>Devices ({devicesList.length})</span>
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span className="tabular-nums">Devices ({brandDevicesList.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('transactions')}
-            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'transactions'
-                ? 'bg-[#2b5278] text-white'
-                : 'text-[#8b9bb0] hover:text-white'
+                ? 'bg-[var(--own-primary)] text-white shadow-xs'
+                : 'text-[var(--own-muted)] hover:text-white'
             }`}
           >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Txns ({snapshot?.transactions?.length || 0})</span>
+            <Activity className="w-3.5 h-3.5 shrink-0" />
+            <span className="tabular-nums">Txns ({brandTransactions.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('notify')}
-            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'notify'
-                ? 'bg-[#2b5278] text-white'
-                : 'text-[#8b9bb0] hover:text-white'
+                ? 'bg-[var(--own-primary)] text-white shadow-xs'
+                : 'text-[var(--own-muted)] hover:text-white'
             }`}
           >
-            <Bell className="w-3.5 h-3.5" />
+            <Bell className="w-3.5 h-3.5 shrink-0" />
             <span>Notify</span>
           </button>
         </div>
@@ -1276,11 +1407,11 @@ export default function OwnerControlDashboard({
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {activeTab === 'devices' && (
           <>
-            {devicesList.length > 0 && (
+            {brandDevicesList.length > 0 && (
               <div className="space-y-2">
-                <div className="grid grid-cols-4 gap-1.5 bg-[#17212b] border border-white/10 rounded-xl p-1">
+                <div className="grid grid-cols-4 gap-1.5 bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-1">
                   {[
-                    { key: 'all' as const, label: `All (${devicesList.length})` },
+                    { key: 'all' as const, label: `All (${brandDevicesList.length})` },
                     { key: 'approved' as const, label: `Approved (${approvedCount})` },
                     { key: 'pending' as const, label: `Pending (${pendingCount})` },
                     { key: 'online' as const, label: `Online (${onlineCount})` },
@@ -1289,12 +1420,12 @@ export default function OwnerControlDashboard({
                       key={f.key}
                       type="button"
                       onClick={() => setDeviceTabFilter(f.key)}
-                      className={`py-1.5 px-1 rounded-lg text-[10px] font-bold cursor-pointer transition-colors truncate ${
+                      className={`py-1.5 px-1 rounded-lg text-[10px] font-bold cursor-pointer transition-colors truncate tabular-nums whitespace-nowrap ${
                         deviceTabFilter === f.key
-                          ? 'bg-[#2b5278] text-white shadow-xs'
+                          ? 'bg-[var(--own-primary)] text-white shadow-xs'
                           : f.key === 'pending' && pendingCount > 0
                             ? 'text-amber-300 hover:bg-white/5'
-                            : 'text-[#8b9bb0] hover:text-white'
+                            : 'text-[var(--own-muted)] hover:text-white'
                       }`}
                     >
                       {f.label}
@@ -1302,26 +1433,28 @@ export default function OwnerControlDashboard({
                   ))}
                 </div>
 
-                {devicesList.length > 3 && (
+                {brandDevicesList.length > 3 && (
                   <input
                     type="text"
                     value={deviceSearch}
                     onChange={(e) => setDeviceSearch(e.target.value)}
                     placeholder="Search device, name, phone, account..."
-                    className="w-full bg-[#17212b] border border-white/10 rounded-xl px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none focus:border-[#5eb5f7]"
+                    className="w-full bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl px-3 py-1.5 text-[11px] text-white placeholder:text-slate-400 outline-none focus:border-[var(--own-accent)]"
                   />
                 )}
               </div>
             )}
 
             {filteredDevicesList.length === 0 ? (
-              <div className="bg-[#17212b] border border-white/10 rounded-2xl p-6 text-center space-y-2">
-                <Smartphone className="w-8 h-8 text-[#5eb5f7] mx-auto opacity-80" />
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-6 text-center space-y-2">
+                <Smartphone className="w-8 h-8 text-[var(--own-accent)] mx-auto opacity-85" />
                 <p className="text-[13px] font-semibold text-white">
-                  {devicesList.length === 0 ? 'No Devices Yet' : 'No Matching Devices'}
+                  {brandDevicesList.length === 0
+                    ? `No ${brandWorkspace === 'all' ? '' : `${activeTheme.label} `}Devices Yet`
+                    : 'No Matching Devices'}
                 </p>
-                <p className="text-[11px] text-[#7f91a4]">
-                  {devicesList.length === 0
+                <p className="text-[11px] text-[var(--own-muted)]">
+                  {brandDevicesList.length === 0
                     ? 'Every phone that opens the app online will appear here with real-time status & balance.'
                     : 'Try switching filter tabs or clearing your search.'}
                 </p>
@@ -1339,6 +1472,8 @@ export default function OwnerControlDashboard({
                   !isRejected &&
                   Boolean(justApprovedIds[dev.deviceId]);
                 const devTxnCount = txCountByDevice.get(dev.deviceId) || 0;
+                const devBrand = detectDeviceBrand(dev);
+                const devBrandTheme = OWNER_BRAND_THEMES[devBrand];
                 return (
                   <div
                     key={dev.deviceId}
@@ -1351,36 +1486,26 @@ export default function OwnerControlDashboard({
                         setSelectedDeviceId(dev.deviceId);
                       }
                     }}
-                    className={`border rounded-2xl p-3 space-y-2.5 cursor-pointer transition-colors hover:border-[#5eb5f7]/60 ${
+                    className={`border rounded-2xl p-3 space-y-2.5 cursor-pointer transition-colors ${
                       isPending || isPermBypassPending
                         ? 'bg-amber-950/25 border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.12)]'
                         : isJustApproved
                           ? 'bg-emerald-950/25 border-emerald-400/60 shadow-[0_0_20px_rgba(16,185,129,0.15)]'
                           : isRejected
                             ? 'bg-rose-950/20 border-rose-500/40'
-                            : 'bg-[#17212b] border-white/10'
+                            : 'bg-[var(--own-surface)] border-[var(--own-border)] hover:border-white/30'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-slate-200 tabular-nums">
                             #{index + 1}
                           </span>
                           <span
-                            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
-                              dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
-                                ? 'bg-[#012169] text-amber-200 border-amber-400/40'
-                                : dev.appBrand === 'ebirr' || dev.deviceId.startsWith('ebr_')
-                                  ? 'bg-[#1f6b32] text-emerald-100 border-emerald-400/40'
-                                  : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
-                            }`}
+                            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${devBrandTheme.badgeClass}`}
                           >
-                            {dev.appBrand === 'dashen' || dev.deviceId.startsWith('dsh_')
-                              ? 'DASHEN'
-                              : dev.appBrand === 'ebirr' || dev.deviceId.startsWith('ebr_')
-                                ? 'EBIRR'
-                                : 'CBEBIRR'}
+                            {devBrandTheme.badgeLabel}
                           </span>
                           <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
@@ -1399,7 +1524,7 @@ export default function OwnerControlDashboard({
                               : `OFFLINE • ${formatRelativeTime(dev.lastSeenAtMs, serverNow)}`}
                           </span>
                           {isPermBypassPending && (
-                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/50 animate-pulse">
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/50">
                               ASKING NO-PERM ENTRY
                             </span>
                           )}
@@ -1425,7 +1550,7 @@ export default function OwnerControlDashboard({
                             </span>
                           )}
                           {isPending && (
-                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40 animate-pulse">
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
                               REQUESTING PERMISSION
                             </span>
                           )}
@@ -1440,7 +1565,7 @@ export default function OwnerControlDashboard({
                             </span>
                           )}
                           {isMe && (
-                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#2b5278] text-[#90cdf4]">
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-primary)] text-white">
                               THIS DEVICE
                             </span>
                           )}
@@ -1453,7 +1578,7 @@ export default function OwnerControlDashboard({
                         <p className="text-[12.5px] font-bold text-white mt-1 truncate">
                           {dev.deviceName}
                         </p>
-                        <p className="text-[10px] text-[#7f91a4] font-mono truncate">
+                        <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
                           {dev.deviceId} • {dev.platform} v{dev.appVersion}
                         </p>
                       </div>
@@ -1475,28 +1600,28 @@ export default function OwnerControlDashboard({
                     </div>
 
                     {/* App Profile Details Inside This Device */}
-                    <div className="bg-[#0e1621] rounded-xl p-2.5 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 grid grid-cols-2 gap-2 text-[11px]">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <User className="w-3.5 h-3.5 text-[#5eb5f7] shrink-0" />
+                        <User className="w-3.5 h-3.5 text-[var(--own-accent)] shrink-0" />
                         <span className="text-slate-200 truncate font-medium">
                           {dev.userName || 'Not set'}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <Phone className="w-3.5 h-3.5 text-[#5eb5f7] shrink-0" />
-                        <span className="text-slate-200 truncate font-mono">
+                        <Phone className="w-3.5 h-3.5 text-[var(--own-accent)] shrink-0" />
+                        <span className="text-slate-200 truncate font-mono tabular-nums">
                           {dev.phoneNumber || '-'}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span className="text-slate-200 truncate font-mono">
+                        <span className="text-slate-200 truncate font-mono tabular-nums">
                           {dev.userAccount || 'No account'}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <Wallet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="text-emerald-300 font-bold font-mono truncate">
+                        <span className="text-emerald-300 font-bold font-mono tabular-nums truncate">
                           {Number(dev.balance || 0).toLocaleString('en-US', {
                             minimumFractionDigits: 2,
                           })}{' '}
@@ -1567,11 +1692,14 @@ export default function OwnerControlDashboard({
                     )}
 
                     {/* Open Dedicated Single-Device Full Control Page Footer */}
-                    <div className="flex items-center justify-between pt-1 border-t border-white/10">
-                      <span className="text-[10.5px] text-[#8b9bb0]">
+                    <div className="flex items-center justify-between pt-1 border-t border-[var(--own-border)]">
+                      <span className="text-[10.5px] text-[var(--own-muted)] tabular-nums">
                         {devTxnCount > 0 ? `${devTxnCount} saved txns` : 'No txns yet'} • Tap for full control
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#2b5278] text-white text-[10.5px] font-bold inline-flex items-center gap-1">
+                      <span
+                        style={{ backgroundColor: devBrandTheme.primaryBg }}
+                        className="px-2.5 py-1 rounded-lg text-white text-[10.5px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
                         <span>Open Control</span>
                         <ChevronRight className="w-3.5 h-3.5" />
                       </span>
@@ -1585,15 +1713,17 @@ export default function OwnerControlDashboard({
 
         {activeTab === 'transactions' && (
           <>
-            <div className="bg-[#17212b] border border-white/10 rounded-xl p-2 flex items-center gap-2">
-              <span className="text-[11px] text-[#8b9bb0] shrink-0">Device:</span>
+            <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-xl p-2 flex items-center gap-2">
+              <span className="text-[11px] text-[var(--own-muted)] shrink-0">Device:</span>
               <select
                 value={deviceFilter}
                 onChange={(e) => setDeviceFilter(e.target.value)}
-                className="flex-1 bg-[#0e1621] border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none"
+                className="flex-1 bg-[var(--own-inner)] border border-[var(--own-border)] rounded-lg px-2 py-1.5 text-[11px] text-white outline-none"
               >
-                <option value="all">All Devices ({snapshot?.transactions?.length || 0})</option>
-                {devicesList.map((d) => (
+                <option value="all">
+                  All {brandWorkspace === 'all' ? 'Devices' : `${activeTheme.label} Devices`} ({brandTransactions.length})
+                </option>
+                {brandDevicesList.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.deviceName} — {d.userName}
                   </option>
@@ -1602,42 +1732,35 @@ export default function OwnerControlDashboard({
             </div>
 
             {filteredTransactions.length === 0 ? (
-              <div className="bg-[#17212b] border border-white/10 rounded-2xl p-6 text-center space-y-2">
-                <Activity className="w-8 h-8 text-[#5eb5f7] mx-auto opacity-80" />
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-6 text-center space-y-2">
+                <Activity className="w-8 h-8 text-[var(--own-accent)] mx-auto opacity-85" />
                 <p className="text-[13px] font-semibold text-white">No Transactions Found</p>
-                <p className="text-[11px] text-[#7f91a4]">
+                <p className="text-[11px] text-[var(--own-muted)]">
                   Real-time transfers from any device will appear here immediately.
                 </p>
               </div>
             ) : (
-              filteredTransactions.map((tx) => (
+              filteredTransactions.map((tx) => {
+                const txBrand = detectDeviceBrand(tx);
+                const txTheme = OWNER_BRAND_THEMES[txBrand];
+                return (
                 <div
                   key={tx.txId}
-                  className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-1.5"
+                  className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
-                        className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                          tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
-                            ? 'bg-[#012169] text-amber-200 border-amber-400/40'
-                            : tx.appBrand === 'ebirr' || tx.deviceId?.startsWith('ebr_')
-                              ? 'bg-[#1f6b32] text-emerald-100 border-emerald-400/40'
-                              : 'bg-[#7a1c7d]/70 text-purple-100 border-purple-400/40'
-                        }`}
+                        className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${txTheme.badgeClass}`}
                       >
-                        {tx.appBrand === 'dashen' || tx.deviceId?.startsWith('dsh_')
-                          ? 'DASHEN'
-                          : tx.appBrand === 'ebirr' || tx.deviceId?.startsWith('ebr_')
-                            ? 'EBIRR'
-                            : 'CBE'}
+                        {txTheme.badgeLabel}
                       </span>
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2b5278]/70 text-[#90cdf4] truncate">
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[var(--own-accent-soft)] text-[var(--own-accent)] truncate">
                         {tx.transferLabel} • {tx.title}
                       </span>
                     </div>
                     <span
-                      className={`text-[13px] font-bold font-mono shrink-0 ${
+                      className={`text-[13px] font-bold font-mono tabular-nums shrink-0 ${
                         tx.txType === 'credit' ? 'text-emerald-400' : 'text-amber-300'
                       }`}
                     >
@@ -1648,10 +1771,10 @@ export default function OwnerControlDashboard({
 
                   <p className="text-[11.5px] text-white font-medium">
                     {tx.senderName} → {tx.recipientName}{' '}
-                    <span className="text-[#7f91a4] font-mono">({tx.recipientAccount || '-'})</span>
+                    <span className="text-[var(--own-muted)] font-mono">({tx.recipientAccount || '-'})</span>
                   </p>
 
-                  <div className="flex items-center justify-between text-[10px] text-[#8b9bb0]">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)]">
                     <span className="truncate">
                       📱 {tx.deviceName} ({tx.deviceId})
                     </span>
@@ -1660,14 +1783,15 @@ export default function OwnerControlDashboard({
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between text-[10px] text-[#8b9bb0] pt-1 border-t border-white/5">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)] pt-1 border-t border-[var(--own-border)]">
                     <span className="font-mono">Ref: {tx.ref}</span>
-                    <span>
+                    <span className="tabular-nums">
                       Bal After: <b className="text-emerald-300">{tx.balanceAfter.toFixed(2)} ETB</b>
                     </span>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </>
         )}
@@ -1676,10 +1800,10 @@ export default function OwnerControlDashboard({
           <div className="space-y-3">
             <form
               onSubmit={handleSendNotification}
-              className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-3"
+              className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-3"
             >
               <div>
-                <label className="block text-[11px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--own-muted)] mb-1">
                   Target Device
                 </label>
                 <select
@@ -1689,28 +1813,27 @@ export default function OwnerControlDashboard({
                     setNotifTarget(nextId);
                     const targetDev = devicesList.find((d) => d.deviceId === nextId);
                     if (targetDev) {
-                      const isDashenTarget =
-                        targetDev.appBrand === 'dashen' || targetDev.deviceId.startsWith('dsh_');
-                      const isEbirrTarget =
-                        targetDev.appBrand === 'ebirr' || targetDev.deviceId.startsWith('ebr_');
+                      const targetBrand = detectDeviceBrand(targetDev);
                       if (notifTitle === 'CBEBirr' || notifTitle === 'DashenBank' || notifTitle === 'Ebirr') {
-                        setNotifTitle(isDashenTarget ? 'DashenBank' : isEbirrTarget ? 'Ebirr' : 'CBEBirr');
+                        setNotifTitle(OWNER_BRAND_THEMES[targetBrand].defaultNotifTitle);
                       }
                     }
                   }}
-                  className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-2 text-[12px] text-white outline-none"
+                  className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-2 text-[12px] text-white outline-none focus:border-[var(--own-accent)]"
                 >
-                  <option value="all">📢 All Devices ({devicesList.length})</option>
-                  {devicesList.map((d, idx) => (
+                  <option value="all">
+                    📢 All {brandWorkspace === 'all' ? 'Devices' : `${activeTheme.label} Devices`} ({brandDevicesList.length})
+                  </option>
+                  {brandDevicesList.map((d, idx) => (
                     <option key={d.deviceId} value={d.deviceId}>
-                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{d.appBrand === 'dashen' || d.deviceId.startsWith('dsh_') ? 'Dashen' : d.appBrand === 'ebirr' || d.deviceId.startsWith('ebr_') ? 'Ebirr' : 'CBE'}] {d.deviceName} ({d.userName})
+                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{OWNER_BRAND_THEMES[detectDeviceBrand(d)].badgeLabel}] {d.deviceName} ({d.userName})
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--own-muted)] mb-1">
                   Notification Title
                 </label>
                 <input
@@ -1718,13 +1841,13 @@ export default function OwnerControlDashboard({
                   value={notifTitle}
                   onChange={(e) => setNotifTitle(e.target.value)}
                   maxLength={90}
-                  placeholder="CBEBirr"
-                  className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-2 text-[12px] text-white outline-none focus:border-[#5eb5f7]"
+                  placeholder={activeTheme.defaultNotifTitle}
+                  className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-2 text-[12px] text-white outline-none focus:border-[var(--own-accent)]"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--own-muted)] mb-1">
                   Message Text (optional if sending voice)
                 </label>
                 <textarea
@@ -1733,31 +1856,31 @@ export default function OwnerControlDashboard({
                   rows={3}
                   maxLength={480}
                   placeholder="Write message to deliver as a real phone notification..."
-                  className="w-full bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-2 text-[12px] text-white outline-none focus:border-[#5eb5f7] resize-none"
+                  className="w-full bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-2 text-[12px] text-white outline-none focus:border-[var(--own-accent)] resize-none"
                 />
               </div>
 
               {/* Voice Message Recorder */}
-              <div className="bg-[#0e1621] border border-white/10 rounded-xl p-2.5 space-y-2">
+              <div className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                    <Mic className="w-3.5 h-3.5 text-[#5eb5f7]" />
+                    <Mic className="w-3.5 h-3.5 text-[var(--own-accent)]" />
                     Voice Message (Playable on Target Phone)
                   </span>
                   {isRecordingVoice ? (
                     <button
                       type="button"
                       onClick={handleStopVoiceRecording}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer animate-pulse"
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Square className="w-3 h-3 fill-white" />
-                      <span>Stop ({String(recordingSec).padStart(2, '0')}s / 40s)</span>
+                      <span className="tabular-nums">Stop ({String(recordingSec).padStart(2, '0')}s / 40s)</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleStartVoiceRecording()}
-                      className="px-2.5 py-1 rounded-lg bg-[#2b5278] hover:bg-[#356696] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Mic className="w-3 h-3" />
                       <span>{voiceDataUrl ? 'Re-record' : 'Record Voice'}</span>
@@ -1787,7 +1910,7 @@ export default function OwnerControlDashboard({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8b9bb0] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--own-muted)] mb-1">
                   Message &amp; Voice Auto-Expire Timer (Disappears after exact time)
                 </label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1808,8 +1931,8 @@ export default function OwnerControlDashboard({
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer border ${
                         notifDurationVal === preset.val && notifDurationUnit === preset.unit
-                          ? 'bg-[#2b5278] border-[#5eb5f7] text-white'
-                          : 'bg-[#0e1621] border-white/10 text-slate-300'
+                          ? 'bg-[var(--own-primary)] border-[var(--own-accent)] text-white'
+                          : 'bg-[var(--own-inner)] border-[var(--own-border)] text-slate-300'
                       }`}
                     >
                       {preset.label}
@@ -1824,14 +1947,14 @@ export default function OwnerControlDashboard({
                     max={1440}
                     value={notifDurationVal}
                     onChange={(e) => setNotifDurationVal(e.target.value)}
-                    className="bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-1.5 text-[12px] text-white outline-none font-mono"
+                    className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[12px] text-white outline-none font-mono focus:border-[var(--own-accent)]"
                   />
                   <select
                     value={notifDurationUnit}
                     onChange={(e) =>
                       setNotifDurationUnit(e.target.value === 'min' ? 'min' : 'sec')
                     }
-                    className="bg-[#0e1621] border border-white/10 rounded-xl px-2.5 py-1.5 text-[12px] text-white outline-none"
+                    className="bg-[var(--own-inner)] border border-[var(--own-border)] rounded-xl px-2.5 py-1.5 text-[12px] text-white outline-none focus:border-[var(--own-accent)]"
                   >
                     <option value="sec">Seconds</option>
                     <option value="min">Minutes</option>
@@ -1842,7 +1965,7 @@ export default function OwnerControlDashboard({
               <button
                 type="submit"
                 disabled={busyKey === 'send_notif' || (!notifMessage.trim() && !voiceDataUrl)}
-                className="w-full py-2.5 rounded-xl bg-[#2b5278] hover:bg-[#356696] disabled:opacity-50 text-white font-bold text-[12.5px] flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-50 text-white font-bold text-[12.5px] flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 <span>
@@ -1857,10 +1980,10 @@ export default function OwnerControlDashboard({
 
             {/* Dispatched Notifications History */}
             {(snapshot?.notifications?.length || 0) > 0 && (
-              <div className="bg-[#17212b] border border-white/10 rounded-2xl p-3 space-y-2">
+              <div className="bg-[var(--own-surface)] border border-[var(--own-border)] rounded-2xl p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11.5px] font-bold text-white flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#5eb5f7]" />
+                    <Clock className="w-3.5 h-3.5 text-[var(--own-accent)]" />
                     Recent Alerts ({snapshot?.notifications?.length})
                   </span>
                   <button
@@ -1896,13 +2019,13 @@ export default function OwnerControlDashboard({
                   return (
                     <div
                       key={n.notifId}
-                      className="bg-[#0e1621] rounded-xl p-2.5 text-[11px] space-y-1.5 border border-white/5"
+                      className="bg-[var(--own-inner)] rounded-xl p-2.5 text-[11px] space-y-1.5 border border-[var(--own-border)]"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-bold text-white truncate">{n.title}</span>
                           {n.audioDataUrl && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-accent-soft)] text-[var(--own-accent)] shrink-0">
                               Voice {n.audioDurationSec ? `${n.audioDurationSec}s` : ''}
                             </span>
                           )}
@@ -1967,7 +2090,7 @@ export default function OwnerControlDashboard({
                         </div>
                       )}
 
-                      <p className="text-[9.5px] text-[#7f91a4]">
+                      <p className="text-[9.5px] text-[var(--own-muted)]">
                         Target: {n.targetDeviceId === 'all' ? 'All Devices' : formatTargetLabel(n.targetDeviceId)} • via {n.sentBy} •{' '}
                         {formatRelativeTime(n.createdAtMs, serverNow)}
                       </p>

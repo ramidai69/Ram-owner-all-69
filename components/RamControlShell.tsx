@@ -4,6 +4,11 @@ import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Download, Headphones, Shield } from 'lucide-react';
 import RamControlLoginGate from '@/components/RamControlLoginGate';
+import {
+  OwnerWorkspaceBrand,
+  getBrandThemeCssVars,
+  getOwnerBrandTheme,
+} from '@/lib/owner-brand-theme';
 
 const OwnerControlDashboard = dynamic(() => import('@/components/OwnerControlDashboard'), {
   ssr: false,
@@ -16,6 +21,25 @@ const SupportApkStoreModal = dynamic(() => import('@/components/SupportApkStoreM
 });
 
 type UnifiedTab = 'control' | 'support' | 'downloads';
+
+function readInitialWorkspaceBrand(): OwnerWorkspaceBrand {
+  if (typeof window === 'undefined') return 'all';
+  try {
+    const raw = localStorage.getItem('ram_control_prefs_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (
+        parsed?.brandWorkspace === 'all' ||
+        parsed?.brandWorkspace === 'cbebirr' ||
+        parsed?.brandWorkspace === 'ebirr' ||
+        parsed?.brandWorkspace === 'dashen'
+      ) {
+        return parsed.brandWorkspace;
+      }
+    }
+  } catch {}
+  return 'all';
+}
 
 function UnifiedRamControlShell({
   lockSession,
@@ -34,6 +58,10 @@ function UnifiedRamControlShell({
     return 'control';
   });
 
+  const [activeBrand, setActiveBrand] = useState<OwnerWorkspaceBrand>(() =>
+    readInitialWorkspaceBrand()
+  );
+
   useEffect(() => {
     const handleSwitchTab = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
@@ -44,52 +72,71 @@ function UnifiedRamControlShell({
     const handlePendingCall = () => {
       setActiveTab('support');
     };
+    const handleBrandTheme = (e: Event) => {
+      const detail = (e as CustomEvent<OwnerWorkspaceBrand>).detail;
+      if (
+        detail === 'all' ||
+        detail === 'cbebirr' ||
+        detail === 'ebirr' ||
+        detail === 'dashen'
+      ) {
+        setActiveBrand(detail);
+      }
+    };
     window.addEventListener('ram-control-switch-tab', handleSwitchTab as EventListener);
     window.addEventListener('cbe-support-pending-action', handlePendingCall);
+    window.addEventListener('ram-control-brand-theme', handleBrandTheme as EventListener);
     return () => {
       window.removeEventListener('ram-control-switch-tab', handleSwitchTab as EventListener);
       window.removeEventListener('cbe-support-pending-action', handlePendingCall);
+      window.removeEventListener('ram-control-brand-theme', handleBrandTheme as EventListener);
     };
   }, []);
 
+  const theme = getOwnerBrandTheme(activeTab === 'control' ? activeBrand : 'all');
+  const cssVars = getBrandThemeCssVars(theme);
+
   return (
-    <div className="flex flex-col w-full h-full overflow-hidden bg-[#0e1621]">
+    <div
+      style={cssVars}
+      className="flex flex-col w-full h-full overflow-hidden bg-[var(--own-bg)] transition-colors duration-200"
+    >
       {/* Compact Unified Switcher: Control + Support 951 + Downloads */}
-      <div className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 bg-[#121b26] border-b border-white/10 z-[120]">
+      <div className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--own-shell)] border-b border-[var(--own-border)] z-[120] transition-colors duration-200">
         <button
           type="button"
           onClick={() => setActiveTab('control')}
-          className={`flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'control'
-              ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+              ? 'bg-[var(--own-accent-soft)] text-[var(--own-accent)] border border-[var(--own-border)]'
               : 'bg-white/5 text-slate-300 border border-transparent hover:bg-white/10'
           }`}
         >
-          <Shield className="w-3.5 h-3.5" />
+          <Shield className="w-3.5 h-3.5 shrink-0" />
           <span>Control</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('support')}
-          className={`flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'support'
               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
               : 'bg-white/5 text-slate-300 border border-transparent hover:bg-white/10'
           }`}
         >
-          <Headphones className="w-3.5 h-3.5" />
+          <Headphones className="w-3.5 h-3.5 shrink-0" />
           <span>Support 951</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('downloads')}
-          className={`flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'downloads'
               ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
               : 'bg-white/5 text-slate-300 border border-transparent hover:bg-white/10'
           }`}
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3.5 h-3.5 shrink-0" />
           <span>Downloads</span>
         </button>
       </div>
@@ -102,7 +149,12 @@ function UnifiedRamControlShell({
             : 'hidden'
         }
       >
-        <OwnerControlDashboard standalone onClose={() => {}} onLockSession={lockSession} />
+        <OwnerControlDashboard
+          standalone
+          onClose={() => {}}
+          onLockSession={lockSession}
+          onActiveBrandChange={setActiveBrand}
+        />
       </div>
 
       <div

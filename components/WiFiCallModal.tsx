@@ -846,9 +846,9 @@ export default function WiFiCallModal({
               className={`relative w-20 h-20 rounded-full flex items-center justify-center border-2 shadow-2xl ${
                 status === 'active'
                   ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200'
-                  : status === 'ringing'
-                    ? 'bg-[#2b5278]/50 border-[#5eb5f7] text-[#90cdf4]'
-                    : 'bg-slate-800 border-white/15 text-slate-300'
+                    : status === 'ringing'
+                      ? 'bg-[var(--own-accent-soft)] border-[var(--own-accent)] text-[var(--own-accent)]'
+                      : 'bg-slate-800 border-white/15 text-slate-300'
               }`}
             >
               {callMode === 'video' ? (
@@ -904,10 +904,10 @@ export default function WiFiCallModal({
               type="button"
               onClick={handleToggleMic}
               className={`py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer border transition-colors ${
-                !micReady || micMuted
-                  ? 'bg-rose-600/85 border-rose-400/50 text-white'
-                  : 'bg-[#17212b]/90 border-white/15 text-slate-100 hover:bg-white/15'
-              }`}
+                  !micReady || micMuted
+                    ? 'bg-rose-600/85 border-rose-400/50 text-white'
+                    : 'bg-[var(--own-surface)] border-[var(--own-border)] text-slate-100 hover:bg-white/15'
+                }`}
             >
               {!micReady || micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               <span>{!micReady ? 'Enable' : micMuted ? 'Unmute' : 'Mute'}</span>
@@ -918,7 +918,7 @@ export default function WiFiCallModal({
               onClick={() => void handleToggleCamera()}
               className={`py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer border transition-colors ${
                 !videoReady || videoOff
-                  ? 'bg-[#17212b]/90 border-white/15 text-slate-300 hover:bg-white/15'
+                  ? 'bg-[var(--own-surface)] border-[var(--own-border)] text-slate-300 hover:bg-white/15'
                   : 'bg-sky-600/90 border-sky-400/50 text-white'
               }`}
             >
@@ -936,7 +936,7 @@ export default function WiFiCallModal({
               className={`py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer border transition-colors ${
                 speakerMuted
                   ? 'bg-amber-600/85 border-amber-400/50 text-white'
-                  : 'bg-[#17212b]/90 border-white/15 text-slate-100 hover:bg-white/15'
+                  : 'bg-[var(--own-surface)] border-[var(--own-border)] text-slate-100 hover:bg-white/15'
               }`}
             >
               {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -946,7 +946,7 @@ export default function WiFiCallModal({
             <button
               type="button"
               onClick={() => void renegotiateCallMedia()}
-              className="py-2.5 rounded-2xl bg-[#17212b]/90 border border-white/15 hover:bg-white/15 flex flex-col items-center justify-center gap-1 text-[10px] font-bold text-slate-100 cursor-pointer"
+              className="py-2.5 rounded-2xl bg-[var(--own-surface)] border border-[var(--own-border)] hover:bg-white/15 flex flex-col items-center justify-center gap-1 text-[10px] font-bold text-slate-100 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Sync</span>
