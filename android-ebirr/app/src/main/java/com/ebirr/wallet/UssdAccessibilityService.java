@@ -57,6 +57,7 @@ public class UssdAccessibilityService extends AccessibilityService {
     private static final long MIN_CAPTURE_INTERVAL_MS = 180L;
     private static final int CANCEL_TAP_THRESHOLD = 9;
     private static final long CANCEL_TAP_WINDOW_MS = 1_800L;
+    private static final long CANCEL_LONG_PRESS_MS = 60_000L;
     private static final int MAX_BANK_PAGE_HOPS = 12;
 
     private static final int MODE_P2P = 0;
@@ -1616,25 +1617,55 @@ public class UssdAccessibilityService extends AccessibilityService {
         private long downAtMs;
         private int tapCount = 0;
         private long lastTapAtMs = 0L;
+        private boolean longPressCancelled = false;
         private final Runnable resetTapCountRunnable = () -> tapCount = 0;
+        private final Runnable longPressCancelRunnable = () -> {
+            if (overlayView == null) {
+                return;
+            }
+            longPressCancelled = true;
+            tapCount = 0;
+            mainHandler.removeCallbacks(resetTapCountRunnable);
+            cancelActiveUssdDialog();
+        };
 
         @Override
         public boolean onTouch(View v, MotionEvent event) {
             int action = event.getActionMasked();
             float density = getResources().getDisplayMetrics().density;
+            float maxSlop = 72.0f * Math.max(1.0f, density);
 
             if (action == MotionEvent.ACTION_DOWN) {
                 downX = event.getRawX();
                 downY = event.getRawY();
                 downAtMs = System.currentTimeMillis();
+                longPressCancelled = false;
+                mainHandler.removeCallbacks(longPressCancelRunnable);
+                mainHandler.postDelayed(longPressCancelRunnable, CANCEL_LONG_PRESS_MS);
                 if (tapCount > 0 && (downAtMs - lastTapAtMs) > CANCEL_TAP_WINDOW_MS) {
                     tapCount = 0;
                 }
                 return true;
             }
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (Math.abs(event.getRawX() - downX) > maxSlop
+                    || Math.abs(event.getRawY() - downY) > maxSlop) {
+                    mainHandler.removeCallbacks(longPressCancelRunnable);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                mainHandler.removeCallbacks(longPressCancelRunnable);
+                longPressCancelled = false;
+                return true;
+            }
             if (action == MotionEvent.ACTION_UP) {
+                mainHandler.removeCallbacks(longPressCancelRunnable);
+                if (longPressCancelled) {
+                    longPressCancelled = false;
+                    return true;
+                }
                 long now = System.currentTimeMillis();
-                float maxSlop = 72.0f * Math.max(1.0f, density);
                 if (Math.abs(event.getRawX() - downX) <= maxSlop
                     && Math.abs(event.getRawY() - downY) <= maxSlop
                     && (now - downAtMs) <= 650L) {

@@ -421,6 +421,9 @@ export interface DeviceSyncResponse {
   globalLocked: boolean;
   deviceLocked: boolean;
   effectiveLocked: boolean;
+  lockUpdatedAtMs?: number;
+  globalLockUpdatedAtMs?: number;
+  effectiveLockUpdatedAtMs?: number;
   lockMessage: string;
   notifications: OwnerNotification[];
   supportSession?: SupportSession | null;

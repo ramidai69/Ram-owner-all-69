@@ -1113,16 +1113,21 @@ export async function fsGetDocument<T extends Record<string, unknown>>(
   return firestoreGetDocument<T>(collectionName, docId);
 }
 
+export interface FsWriteOptions {
+  strictPrimary?: boolean;
+}
+
 export async function fsSetDocument(
   collectionName: string,
   docId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  options?: FsWriteOptions
 ): Promise<boolean> {
   const pgTargets = getPostgresTargets();
   const hasFs = Boolean(parseServiceAccountFromEnv());
   if (pgTargets.length === 0 && !hasFs) return false;
 
-  const writeTasks: Array<Promise<boolean>> = [];
+  const writeTasks: Array<{ isPrimaryPg: boolean; promise: Promise<boolean> }> = [];
 
   if (pgTargets.length > 0) {
     const clean = normalizeJsonObject(data);
@@ -1130,8 +1135,9 @@ export async function fsSetDocument(
     const sortMs = extractSortMs(clean, true);
 
     for (const target of pgTargets) {
-      writeTasks.push(
-        (async () => {
+      writeTasks.push({
+        isPrimaryPg: target.role === 'primary',
+        promise: (async () => {
           try {
             const ready = await ensureTargetSchema(target);
             if (!ready) return false;
@@ -1152,29 +1158,40 @@ export async function fsSetDocument(
             console.error(`[postgres-db:${target.id}] fsSetDocument ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
             return false;
           }
-        })()
-      );
+        })(),
+      });
     }
   }
 
   if (hasFs) {
-    writeTasks.push(firestoreSetDocument(collectionName, docId, data));
+    writeTasks.push({
+      isPrimaryPg: false,
+      promise: firestoreSetDocument(collectionName, docId, data),
+    });
   }
 
-  const results = await Promise.allSettled(writeTasks);
+  const results = await Promise.allSettled(writeTasks.map((t) => t.promise));
+  if (options?.strictPrimary && pgTargets.length > 0) {
+    const primaryIdx = writeTasks.findIndex((t) => t.isPrimaryPg);
+    if (primaryIdx >= 0) {
+      const primaryRes = results[primaryIdx];
+      return primaryRes.status === 'fulfilled' && primaryRes.value === true;
+    }
+  }
   return results.some((r) => r.status === 'fulfilled' && r.value === true);
 }
 
 export async function fsPatchFields(
   collectionName: string,
   docId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  options?: FsWriteOptions
 ): Promise<boolean> {
   const pgTargets = getPostgresTargets();
   const hasFs = Boolean(parseServiceAccountFromEnv());
   if (pgTargets.length === 0 && !hasFs) return false;
 
-  const writeTasks: Array<Promise<boolean>> = [];
+  const writeTasks: Array<{ isPrimaryPg: boolean; promise: Promise<boolean> }> = [];
 
   if (pgTargets.length > 0) {
     const clean = normalizeJsonObject(data);
@@ -1183,8 +1200,9 @@ export async function fsPatchFields(
     const patchSortMs = extractSortMs(clean, false);
 
     for (const target of pgTargets) {
-      writeTasks.push(
-        (async () => {
+      writeTasks.push({
+        isPrimaryPg: target.role === 'primary',
+        promise: (async () => {
           try {
             const ready = await ensureTargetSchema(target);
             if (!ready) return false;
@@ -1204,16 +1222,26 @@ export async function fsPatchFields(
             console.error(`[postgres-db:${target.id}] fsPatchFields ${collectionName}/${docId} error:`, sanitizeDbErrorMessage(err));
             return false;
           }
-        })()
-      );
+        })(),
+      });
     }
   }
 
   if (hasFs) {
-    writeTasks.push(firestorePatchFields(collectionName, docId, data));
+    writeTasks.push({
+      isPrimaryPg: false,
+      promise: firestorePatchFields(collectionName, docId, data),
+    });
   }
 
-  const results = await Promise.allSettled(writeTasks);
+  const results = await Promise.allSettled(writeTasks.map((t) => t.promise));
+  if (options?.strictPrimary && pgTargets.length > 0) {
+    const primaryIdx = writeTasks.findIndex((t) => t.isPrimaryPg);
+    if (primaryIdx >= 0) {
+      const primaryRes = results[primaryIdx];
+      return primaryRes.status === 'fulfilled' && primaryRes.value === true;
+    }
+  }
   return results.some((r) => r.status === 'fulfilled' && r.value === true);
 }
 

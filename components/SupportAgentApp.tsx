@@ -82,6 +82,7 @@ import {
   deleteSupportDeviceSms,
   endOwnerCallAsAgent,
   endSupportCallAsAgent,
+  fetchDeviceUssdTask,
   fetchOwnerCallAsAgentDetailed,
   fetchSupportCallAsAgentDetailed,
   fetchSupportDeviceDetailDetailed,
@@ -2101,6 +2102,45 @@ export default function SupportAgentApp({
   const [ussdReplyInput, setUssdReplyInput] = useState<string>('');
   const [ussdBusy, setUssdBusy] = useState<boolean>(false);
   const [ussdFeedback, setUssdFeedback] = useState<string>('');
+  const activeUssdReqIdRef = useRef<string>('');
+  const ussdLaunchAtMsRef = useRef<number>(0);
+
+  const isTerminalUssdStatus = (status?: string | null): boolean =>
+    status === 'completed' || status === 'cancelled' || status === 'failed';
+
+  const applyUssdTaskSafely = useCallback(
+    (incoming: RemoteUssdTask | null | undefined, expectedDeviceId?: string) => {
+      if (!incoming || !incoming.requestId) return;
+      if (expectedDeviceId && incoming.deviceId && incoming.deviceId !== expectedDeviceId) {
+        return;
+      }
+      setUssdTask((prev) => {
+        const pinnedReqId = activeUssdReqIdRef.current;
+        const incomingUpdated = Number(incoming.updatedAtMs) || 0;
+        if (pinnedReqId && incoming.requestId !== pinnedReqId) {
+          // Ignore stale tasks from a previous run unless strictly newer than the run we started
+          if (incomingUpdated <= (ussdLaunchAtMsRef.current || 0)) {
+            return prev;
+          }
+          if (prev && incomingUpdated <= (Number(prev.updatedAtMs) || 0)) {
+            return prev;
+          }
+        }
+        if (prev && prev.requestId === incoming.requestId) {
+          const prevUpdated = Number(prev.updatedAtMs) || 0;
+          if (incomingUpdated > 0 && prevUpdated > 0 && incomingUpdated < prevUpdated) {
+            return prev;
+          }
+          if (isTerminalUssdStatus(prev.status) && !isTerminalUssdStatus(incoming.status)) {
+            return prev;
+          }
+        }
+        activeUssdReqIdRef.current = incoming.requestId;
+        return incoming;
+      });
+    },
+    []
+  );
 
   const handleToggleSubAppLock = async (
     targetDevId: string,
@@ -2154,6 +2194,8 @@ export default function SupportAgentApp({
     if (!cleanCode) return;
     setUssdBusy(true);
     setUssdFeedback('');
+    activeUssdReqIdRef.current = '';
+    ussdLaunchAtMsRef.current = Date.now();
     setUssdTask(null);
     setActiveUssdCode(cleanCode);
     setActiveUssdDeviceId(targetDevId);
@@ -2167,7 +2209,9 @@ export default function SupportAgentApp({
       const simOpts = getSelectedSimOpts(targetDevObj);
       const res = await runDeviceUssd(activeTok, targetDevId, cleanCode, simOpts);
       if (res.ok && res.remoteUssdTask) {
-        setUssdTask(res.remoteUssdTask);
+        activeUssdReqIdRef.current = res.remoteUssdTask.requestId;
+        ussdLaunchAtMsRef.current = Number(res.remoteUssdTask.updatedAtMs) || Date.now();
+        applyUssdTaskSafely(res.remoteUssdTask, targetDevId);
       } else {
         setUssdFeedback(res.error || 'USSD ማስጀመር አልተቻለም');
       }
@@ -2188,7 +2232,7 @@ export default function SupportAgentApp({
     try {
       const res = await replyDeviceUssd(activeTok, targetDevId, ussdTask.requestId, ussdReplyInput.trim());
       if (res.ok && res.remoteUssdTask) {
-        setUssdTask(res.remoteUssdTask);
+        applyUssdTaskSafely(res.remoteUssdTask, targetDevId);
         setUssdReplyInput('');
       } else {
         setUssdFeedback(res.error || 'መልስ መላክ አልተቻለም');
@@ -2208,6 +2252,8 @@ export default function SupportAgentApp({
     if (activeTok && targetDevId && ussdTask) {
       void cancelDeviceUssd(activeTok, targetDevId, ussdTask.requestId).catch(() => {});
     }
+    activeUssdReqIdRef.current = '';
+    ussdLaunchAtMsRef.current = 0;
     setUssdModalOpen(false);
     setUssdTask(null);
     setActiveUssdCode('');
@@ -2981,53 +3027,46 @@ export default function SupportAgentApp({
           writeDeviceDetailCache(merged);
           return merged;
         });
-        if (res.detail.remoteUssdTask) {
-          setUssdTask(res.detail.remoteUssdTask);
+        if (res.detail.remoteUssdTask && !ussdModalOpen) {
+          applyUssdTaskSafely(res.detail.remoteUssdTask, selectedDeviceId);
         }
       }
     };
     void syncDetailInPlace();
-    const iv = window.setInterval(() => void syncDetailInPlace(), ussdModalOpen ? 2500 : 6000);
+    const iv = window.setInterval(() => void syncDetailInPlace(), 6000);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
     };
-  }, [selectedDeviceId, token, ussdModalOpen]);
+  }, [applyUssdTaskSafely, selectedDeviceId, token, ussdModalOpen]);
 
-  // Dedicated live USSD poller so Mini Dialer opened from Devices list updates without needing Device Detail open
+  // Dedicated lightweight live USSD poller matching Control page (750ms, no heavy SMS/Call/Tx fetch)
   const targetUssdPollDeviceId = activeUssdDeviceId || ussdTask?.deviceId || miniDialerDevId || selectedDeviceId;
   useEffect(() => {
     if (!token || !ussdModalOpen || !targetUssdPollDeviceId) return;
     let cancelled = false;
+    let inFlight = false;
     const pollUssdLive = async () => {
+      if (inFlight) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const res = await fetchSupportDeviceDetailDetailed(token, targetUssdPollDeviceId).catch(() => null);
-      if (!cancelled && res?.ok && res.detail) {
-        if (res.detail.remoteUssdTask) {
-          setUssdTask(res.detail.remoteUssdTask);
+      inFlight = true;
+      try {
+        const res = await fetchDeviceUssdTask(token, targetUssdPollDeviceId).catch(() => null);
+        if (!cancelled && res?.ok && res.remoteUssdTask) {
+          applyUssdTaskSafely(res.remoteUssdTask, targetUssdPollDeviceId);
         }
-        if (selectedDeviceId && selectedDeviceId === targetUssdPollDeviceId) {
-          setSelectedDeviceDetail((prev) => {
-            const merged = mergeDeviceDetail(
-              prev,
-              res.detail!,
-              agentDeletedSmsIdsRef.current,
-              agentDeletedCallIdsRef.current
-            );
-            writeDeviceDetailCache(merged);
-            return merged;
-          });
-        }
+      } finally {
+        inFlight = false;
       }
     };
-    const t0 = window.setTimeout(() => void pollUssdLive(), 400);
-    const iv = window.setInterval(() => void pollUssdLive(), 1300);
+    const t0 = window.setTimeout(() => void pollUssdLive(), 150);
+    const iv = window.setInterval(() => void pollUssdLive(), 750);
     return () => {
       cancelled = true;
       window.clearTimeout(t0);
       window.clearInterval(iv);
     };
-  }, [selectedDeviceId, targetUssdPollDeviceId, token, ussdModalOpen]);
+  }, [applyUssdTaskSafely, targetUssdPollDeviceId, token, ussdModalOpen]);
 
   const filteredDevices = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();

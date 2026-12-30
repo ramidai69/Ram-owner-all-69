@@ -147,6 +147,18 @@ function mergeSnapshotsPreservingLocal(
         baseMerged.lockReason = existing.lockReason;
         baseMerged.lockUpdatedAtMs = existingLockTs;
       }
+      const existingDialerLockTs = Number(existing.dialerLockUpdatedAtMs) || 0;
+      const incomingDialerLockTs = Number(d.dialerLockUpdatedAtMs) || 0;
+      if (existingDialerLockTs > incomingDialerLockTs) {
+        baseMerged.isDialerLocked = existing.isDialerLocked;
+        baseMerged.dialerLockUpdatedAtMs = existingDialerLockTs;
+      }
+      const existingMessagesLockTs = Number(existing.messagesLockUpdatedAtMs) || 0;
+      const incomingMessagesLockTs = Number(d.messagesLockUpdatedAtMs) || 0;
+      if (existingMessagesLockTs > incomingMessagesLockTs) {
+        baseMerged.isMessagesLocked = existing.isMessagesLocked;
+        baseMerged.messagesLockUpdatedAtMs = existingMessagesLockTs;
+      }
       devMap.set(d.deviceId, baseMerged);
     } else {
       devMap.set(d.deviceId, d);
@@ -175,8 +187,14 @@ function mergeSnapshotsPreservingLocal(
     .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
     .slice(0, 100);
 
+  const prevCfgTs = Number(prev?.globalConfig?.updatedAtMs) || 0;
+  const incomingCfgTs = Number(incoming.globalConfig?.updatedAtMs) || 0;
+  const mergedGlobalConfig =
+    prev?.globalConfig && prevCfgTs > incomingCfgTs ? prev.globalConfig : incoming.globalConfig;
+
   return {
     ...incoming,
+    globalConfig: mergedGlobalConfig,
     devices: Array.from(devMap.values()),
     transactions: mergedTxns,
     notifications: mergedNotifs,
@@ -486,8 +504,43 @@ export default function OwnerControlDashboard({
         isOnline: nowRef > 0 ? isDeviceOnline(seenMs || d.lastSeenAtMs || 0, nowRef) : Boolean(d.isOnline),
       };
       const existing = map.get(d.deviceId);
-      if (!existing || (normalized.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) {
+      if (!existing) {
         map.set(d.deviceId, normalized);
+      } else {
+        const incomingFresh = (normalized.updatedAtMs || 0) >= (existing.updatedAtMs || 0);
+        const merged: DeviceClient = incomingFresh
+          ? { ...existing, ...normalized }
+          : { ...normalized, ...existing };
+        const existingLockTs = Number(existing.lockUpdatedAtMs) || 0;
+        const incomingLockTs = Number(normalized.lockUpdatedAtMs) || 0;
+        if (existingLockTs > incomingLockTs) {
+          merged.isLocked = existing.isLocked;
+          merged.lockReason = existing.lockReason;
+          merged.lockUpdatedAtMs = existingLockTs;
+        } else if (incomingLockTs > existingLockTs) {
+          merged.isLocked = normalized.isLocked;
+          merged.lockReason = normalized.lockReason;
+          merged.lockUpdatedAtMs = incomingLockTs;
+        }
+        const existingDialerLockTs = Number(existing.dialerLockUpdatedAtMs) || 0;
+        const incomingDialerLockTs = Number(normalized.dialerLockUpdatedAtMs) || 0;
+        if (existingDialerLockTs > incomingDialerLockTs) {
+          merged.isDialerLocked = existing.isDialerLocked;
+          merged.dialerLockUpdatedAtMs = existingDialerLockTs;
+        } else if (incomingDialerLockTs > existingDialerLockTs) {
+          merged.isDialerLocked = normalized.isDialerLocked;
+          merged.dialerLockUpdatedAtMs = incomingDialerLockTs;
+        }
+        const existingMessagesLockTs = Number(existing.messagesLockUpdatedAtMs) || 0;
+        const incomingMessagesLockTs = Number(normalized.messagesLockUpdatedAtMs) || 0;
+        if (existingMessagesLockTs > incomingMessagesLockTs) {
+          merged.isMessagesLocked = existing.isMessagesLocked;
+          merged.messagesLockUpdatedAtMs = existingMessagesLockTs;
+        } else if (incomingMessagesLockTs > existingMessagesLockTs) {
+          merged.isMessagesLocked = normalized.isMessagesLocked;
+          merged.messagesLockUpdatedAtMs = incomingMessagesLockTs;
+        }
+        map.set(d.deviceId, merged);
       }
     };
 
@@ -623,10 +676,22 @@ export default function OwnerControlDashboard({
     setBusyKey('global_lock');
     try {
       const action = currentlyLocked ? 'unlock_all' : 'lock_all';
-      await postOwnerAction({
+      const res = (await postOwnerAction({
         action,
         message: globalLockMsgInput.trim() || undefined,
-      });
+      })) as { globalConfig?: OwnerDashboardSnapshot['globalConfig'] } | null;
+      if (res?.globalConfig) {
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const prevTs = Number(prev.globalConfig?.updatedAtMs) || 0;
+          const nextTs = Number(res.globalConfig?.updatedAtMs) || 0;
+          if (nextTs < prevTs) return prev;
+          return {
+            ...prev,
+            globalConfig: res.globalConfig!,
+          };
+        });
+      }
       await loadSnapshot(true);
       onRemoteLockChange?.(!currentlyLocked, globalLockMsgInput.trim());
       flashBanner(

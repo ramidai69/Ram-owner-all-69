@@ -1213,6 +1213,29 @@ export async function toggleDeviceAppLock(
   return { ok: false, error: (res.data?.error as string) || 'Failed to update app lock' };
 }
 
+export async function fetchDeviceUssdTask(
+  token: string,
+  deviceId: string
+): Promise<{ ok: boolean; remoteUssdTask?: RemoteUssdTask | null; error?: string }> {
+  const res = await fetchSupportApi(
+    `/api/support/devices?deviceId=${encodeURIComponent(deviceId)}&ussdOnly=1`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: 'no-store',
+    }
+  );
+  if (res.ok && res.data?.success) {
+    return {
+      ok: true,
+      remoteUssdTask: (res.data.remoteUssdTask as RemoteUssdTask | null) ?? null,
+    };
+  }
+  return { ok: false, error: (res.data?.error as string) || 'Failed to load USSD status' };
+}
+
 export async function runDeviceUssd(
   token: string,
   deviceId: string,

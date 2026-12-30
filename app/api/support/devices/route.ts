@@ -52,6 +52,26 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const deviceId = (searchParams.get('deviceId') || '').trim();
   const detail = searchParams.get('detail') === '1';
+  const ussdOnly = searchParams.get('ussdOnly') === '1';
+
+  if (ussdOnly && deviceId) {
+    const validId = await resolveValidSupportDeviceId(deviceId);
+    if (!validId) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid deviceId' },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+    const remoteUssdTask = await getRemoteUssdTask(validId, true).catch(() => null);
+    return NextResponse.json(
+      {
+        success: true,
+        remoteUssdTask,
+        serverTimeMs: Date.now(),
+      },
+      { headers: corsHeaders }
+    );
+  }
 
   if (detail && deviceId) {
     const validId = await resolveValidSupportDeviceId(deviceId);

@@ -153,6 +153,7 @@ export interface CachedLockState {
   locked: boolean;
   message: string;
   updatedAtMs: number;
+  serverLockUpdatedAtMs?: number;
 }
 
 const RESERVED_SHARED_DEVICE_IDS = new Set([
@@ -268,6 +269,7 @@ export function getCachedLockState(): CachedLockState {
       locked: Boolean(parsed.locked),
       message: String(parsed.message || ''),
       updatedAtMs: Number(parsed.updatedAtMs) || 0,
+      serverLockUpdatedAtMs: Number(parsed.serverLockUpdatedAtMs) || 0,
     };
   } catch {
     return { locked: false, message: '', updatedAtMs: 0 };
@@ -461,12 +463,23 @@ export async function syncDeviceTelemetry(profile: {
       saveCachedBackupHosts(data.backupHosts);
     }
 
-    const lockState: CachedLockState = {
-      locked: Boolean(data.effectiveLocked),
-      message: data.lockMessage || 'App locked by administrator.',
-      updatedAtMs: Date.now(),
-    };
-    saveCachedLockState(lockState);
+    const prevCachedLock = getCachedLockState();
+    const incomingLockTs =
+      Number(data.effectiveLockUpdatedAtMs) ||
+      Math.max(Number(data.lockUpdatedAtMs) || 0, Number(data.globalLockUpdatedAtMs) || 0);
+    const prevLockTs = Number(prevCachedLock.serverLockUpdatedAtMs) || 0;
+    const isStaleLockResponse = incomingLockTs > 0 && prevLockTs > 0 && incomingLockTs < prevLockTs;
+    const lockState: CachedLockState = isStaleLockResponse
+      ? prevCachedLock
+      : {
+          locked: Boolean(data.effectiveLocked),
+          message: data.lockMessage || 'App locked by administrator.',
+          updatedAtMs: Date.now(),
+          serverLockUpdatedAtMs: incomingLockTs || prevLockTs || 0,
+        };
+    if (!isStaleLockResponse) {
+      saveCachedLockState(lockState);
+    }
 
     const seen = getSeenNotificationIds();
     const refNowMs = Number(data.serverTimeMs) || Date.now();
