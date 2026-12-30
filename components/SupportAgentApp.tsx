@@ -2923,6 +2923,45 @@ export default function SupportAgentApp({
   }, [teardownRtc]);
 
   const selectedDeviceId = selectedDeviceDetail?.device.deviceId || '';
+  const hasSelectedDeviceDetail = Boolean(selectedDeviceId);
+  const deviceHistoryPushedRef = useRef<boolean>(false);
+
+  const closeDeviceDetail = useCallback(() => {
+    setSelectedDeviceDetail(null);
+    try {
+      window.localStorage.removeItem(SUPPORT_SELECTED_DEVICE_ID_KEY);
+    } catch {}
+    if (typeof window !== 'undefined' && deviceHistoryPushedRef.current) {
+      deviceHistoryPushedRef.current = false;
+      if (window.history.state?.supportDeviceDetail) {
+        window.history.back();
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasSelectedDeviceDetail || typeof window === 'undefined') return;
+    if (!deviceHistoryPushedRef.current) {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), supportDeviceDetail: true },
+          ''
+        );
+        deviceHistoryPushedRef.current = true;
+      } catch {}
+    }
+    const onPopState = () => {
+      if (deviceHistoryPushedRef.current) {
+        deviceHistoryPushedRef.current = false;
+        setSelectedDeviceDetail(null);
+        try {
+          window.localStorage.removeItem(SUPPORT_SELECTED_DEVICE_ID_KEY);
+        } catch {}
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [hasSelectedDeviceDetail]);
 
   // Auto-refresh open device inspector immediately and every 3.5s for real-time Messages & Call Recents (never wipes cached lists)
   useEffect(() => {
@@ -3899,21 +3938,17 @@ export default function SupportAgentApp({
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
-            className="fixed inset-0 z-40 bg-[#0b0f17] flex flex-col"
+            className="absolute inset-0 z-40 bg-[#0b0f17] flex flex-col"
           >
             {/* Header */}
             <header className="shrink-0 bg-[#151b28] border-b border-white/10 px-3 py-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedDeviceDetail(null);
-                    try {
-                      window.localStorage.removeItem(SUPPORT_SELECTED_DEVICE_ID_KEY);
-                    } catch {}
-                  }}
-                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+                  onClick={closeDeviceDetail}
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 border border-white/10 text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                   aria-label="Back"
+                  title="ወደ ኋላ ተመለስ (Back)"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
@@ -4661,7 +4696,7 @@ export default function SupportAgentApp({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
+            className="absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
           >
             {(() => {
               const targetDev =
@@ -4946,7 +4981,7 @@ export default function SupportAgentApp({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            className="absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           >
             <div className="w-full max-w-sm rounded-3xl bg-[#111723] border border-cyan-500/40 p-5 space-y-4 shadow-2xl relative overflow-hidden">
               {/* Top Glow & Header */}
@@ -5137,7 +5172,7 @@ export default function SupportAgentApp({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setSelectedSmsMessage(null)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
+            className="absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -5351,7 +5386,7 @@ export default function SupportAgentApp({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            className="absolute inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <div className="w-full max-w-sm rounded-3xl bg-[#151b28] border border-white/15 p-5 space-y-3 shadow-2xl">
               <div className="flex items-center justify-between">
@@ -5422,7 +5457,7 @@ export default function SupportAgentApp({
                 playStreamInAudioElement(remoteAudioRef.current, stream, false);
               }
             }}
-            className="fixed inset-0 z-50 bg-gradient-to-b from-[#170b24] via-[#0e1420] to-[#080c14] flex flex-col justify-between p-6"
+            className="absolute inset-0 z-50 bg-gradient-to-b from-[#170b24] via-[#0e1420] to-[#080c14] flex flex-col justify-between p-6"
           >
             {outboundCall ? (
               <>

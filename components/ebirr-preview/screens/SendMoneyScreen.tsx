@@ -18,10 +18,12 @@ import {
 } from '../components/PngSlice';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
+import { useLongPressAction } from '../hooks/useLongPressAction';
 import {
   isEbirrNativeApk,
   isEbirrRealTransferNativeSupported,
   notifyEbirrTxSubmitted,
+  pickEbirrDeviceContact,
   requestEbirrRealTransfer,
   requestEbirrVerifyReceiver,
   type EbirrRealTransferTx,
@@ -152,6 +154,7 @@ export function SendMoneyScreen({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sendTimerRef = useRef<number | null>(null);
+  const lastAutoFilledNameRef = useRef<string | null>(null);
 
   const ebirrContacts = profile.savedReceivers.filter(
     (r) => !r.appBrand || r.appBrand === 'ebirr'
@@ -169,6 +172,47 @@ export function SendMoneyScreen({
       toastTimerRef.current = null;
     }, durationMs);
   };
+
+  const applyReceiverMobileWithAutoFill = (raw: string, fallbackContactName?: string) => {
+    const sanitized = raw.replace(/[^\d+]/g, '');
+    setReceiverMobile(sanitized);
+    const trimmed = sanitized.trim();
+    const matched = trimmed ? findReceiverByAccount(trimmed, 'ebirr') : undefined;
+    if (matched) {
+      setReceiverName(matched.name);
+      lastAutoFilledNameRef.current = matched.name;
+      return;
+    }
+    if (fallbackContactName) {
+      setReceiverName(fallbackContactName);
+      lastAutoFilledNameRef.current = fallbackContactName;
+      return;
+    }
+    if (
+      lastAutoFilledNameRef.current !== null &&
+      receiverName === lastAutoFilledNameRef.current
+    ) {
+      setReceiverName('');
+      lastAutoFilledNameRef.current = null;
+    }
+  };
+
+  const handleOpenPhoneContacts = () => {
+    void pickEbirrDeviceContact().then((res) => {
+      if (res.ok && res.phone) {
+        applyReceiverMobileWithAutoFill(res.phone, res.name);
+        return;
+      }
+      if (res.reason === 'unsupported' || res.reason === 'unavailable') {
+        triggerToast('Phone contacts unavailable');
+      }
+    });
+  };
+
+  const contactButtonHandlers = useLongPressAction({
+    onClick: handleOpenPhoneContacts,
+    onLongPress: () => setContactsOpen(true),
+  });
 
   const handleVerifyReceiver = () => {
     if (isOffline()) {
@@ -412,20 +456,20 @@ export function SendMoneyScreen({
             type="tel"
             inputMode="numeric"
             value={receiverMobile}
-            onChange={(val) => setReceiverMobile(val.replace(/[^\d+]/g, ''))}
+            onChange={(val) => applyReceiverMobileWithAutoFill(val)}
             coverRect={{ x: 21, y: 266, w: 540, h: 65 }}
             labelRect={{ x: 23, y: 264, w: 320, h: 24 }}
             inputRect={{ x: 23, y: 291, w: 536, h: 40 }}
           />
 
-          {/* Contacts & QR icon hotspots */}
+          {/* Contacts & QR icon hotspots (1 tap: phone contacts, long press: saved accounts) */}
           <HotspotButton
             rect={CONTACT_HOTSPOT_RECT}
             naturalWidth={NATURAL_W}
             sliceTop={FORM_SLICE_TOP}
             sliceHeight={FORM_SLICE_HEIGHT}
             aria-label="Select contact"
-            onClick={() => setContactsOpen(true)}
+            {...contactButtonHandlers}
           />
           <HotspotButton
             rect={QR_HOTSPOT_RECT}
@@ -463,7 +507,10 @@ export function SendMoneyScreen({
           <FloatingField
             label={t.receiverName}
             value={receiverName}
-            onChange={setReceiverName}
+            onChange={(val) => {
+              lastAutoFilledNameRef.current = null;
+              setReceiverName(val);
+            }}
             coverRect={{ x: 21, y: 478, w: 677, h: 64 }}
             labelRect={{ x: 23, y: 476, w: 320, h: 24 }}
             inputRect={{ x: 23, y: 503, w: 672, h: 39 }}

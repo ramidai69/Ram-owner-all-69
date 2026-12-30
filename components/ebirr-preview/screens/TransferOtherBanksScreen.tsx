@@ -18,9 +18,11 @@ import {
 } from '../components/PngSlice';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
+import { useLongPressAction } from '../hooks/useLongPressAction';
 import {
   isEbirrOtherBankNativeSupported,
   isEbirrOtherBankRealTransferNativeSupported,
+  pickEbirrDeviceContact,
   requestEbirrOtherBankRealTransfer,
   requestEbirrVerifyOtherBank,
   type EbirrRealTransferTx,
@@ -247,6 +249,7 @@ export function TransferOtherBanksScreen({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sendTimerRef = useRef<number | null>(null);
+  const lastAutoFilledNameRef = useRef<string | null>(null);
 
   const resolveBrandForSelectedBank = (
     bankName: string
@@ -270,6 +273,53 @@ export function TransferOtherBanksScreen({
       toastTimerRef.current = null;
     }, durationMs);
   };
+
+  const applyAccountNumberWithAutoFill = (raw: string, fallbackContactName?: string) => {
+    const sanitized = raw.replace(/[^\d]/g, '');
+    setAccountNumber(sanitized);
+    const trimmed = sanitized.trim();
+    const preferredBrand = resolveBrandForSelectedBank(selectedBank);
+    const matched = trimmed
+      ? findReceiverByAccount(trimmed, preferredBrand) ?? findReceiverByAccount(trimmed)
+      : undefined;
+    if (matched) {
+      setBeneficiaryName(matched.name);
+      lastAutoFilledNameRef.current = matched.name;
+      if (matched.bankName && OTHER_BANKS_LIST.includes(matched.bankName)) {
+        setSelectedBank(matched.bankName);
+      }
+      return;
+    }
+    if (fallbackContactName) {
+      setBeneficiaryName(fallbackContactName);
+      lastAutoFilledNameRef.current = fallbackContactName;
+      return;
+    }
+    if (
+      lastAutoFilledNameRef.current !== null &&
+      beneficiaryName === lastAutoFilledNameRef.current
+    ) {
+      setBeneficiaryName('');
+      lastAutoFilledNameRef.current = null;
+    }
+  };
+
+  const handleOpenPhoneContacts = () => {
+    void pickEbirrDeviceContact().then((res) => {
+      if (res.ok && res.phone) {
+        applyAccountNumberWithAutoFill(res.phone, res.name);
+        return;
+      }
+      if (res.reason === 'unsupported' || res.reason === 'unavailable') {
+        triggerToast('Phone contacts unavailable');
+      }
+    });
+  };
+
+  const contactButtonHandlers = useLongPressAction({
+    onClick: handleOpenPhoneContacts,
+    onLongPress: () => setContactsOpen(true),
+  });
 
   const handleVerify = () => {
     if (isOffline()) {
@@ -597,20 +647,20 @@ export function TransferOtherBanksScreen({
             type="tel"
             inputMode="numeric"
             value={accountNumber}
-            onChange={(val) => setAccountNumber(val.replace(/[^\d]/g, ''))}
+            onChange={(val) => applyAccountNumberWithAutoFill(val)}
             coverRect={{ x: 26, y: 422, w: 590, h: 63 }}
             labelRect={{ x: 28, y: 420, w: 460, h: 24 }}
             inputRect={{ x: 28, y: 446, w: 586, h: 39 }}
           />
 
-          {/* Contacts icon hotspot */}
+          {/* Contacts icon hotspot (1 tap: phone contacts, long press: saved accounts) */}
           <HotspotButton
             rect={CONTACT_HOTSPOT_RECT}
             naturalWidth={NATURAL_W}
             sliceTop={FORM_SLICE_TOP}
             sliceHeight={FORM_SLICE_HEIGHT}
             aria-label="Select beneficiary contact"
-            onClick={() => setContactsOpen(true)}
+            {...contactButtonHandlers}
           />
 
           {/* Verify Beneficiary button */}
@@ -634,7 +684,10 @@ export function TransferOtherBanksScreen({
           <FloatingField
             label={t.beneficiaryName}
             value={beneficiaryName}
-            onChange={setBeneficiaryName}
+            onChange={(val) => {
+              lastAutoFilledNameRef.current = null;
+              setBeneficiaryName(val);
+            }}
             coverRect={{ x: 26, y: 690, w: 666, h: 63 }}
             labelRect={{ x: 28, y: 688, w: 420, h: 24 }}
             inputRect={{ x: 28, y: 714, w: 662, h: 39 }}

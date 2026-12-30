@@ -48,11 +48,20 @@ interface EbirrAndroidBridge {
   onTransferSubmitted?: (payloadJson: string) => void;
   getSelfAppInfo?: () => string;
   openExternalUrl?: (url: string) => void;
+  pickPhoneContact?: () => void;
+}
+
+export interface EbirrPickedContact {
+  ok: boolean;
+  name?: string;
+  phone?: string;
+  reason?: string;
 }
 
 declare global {
   interface Window {
     __onEbirrUssdResult?: (nameOrStatus: string) => void;
+    __onEbirrContactPicked?: (payload: EbirrPickedContact) => void;
   }
 }
 
@@ -281,4 +290,96 @@ export function notifyEbirrTxSubmitted(payload: EbirrTxPayload): void {
   } catch {
     // ignore bridge errors
   }
+}
+
+export function isEbirrContactPickerNativeSupported(): boolean {
+  const b = getEbirrBridge();
+  return Boolean(b && typeof b.pickPhoneContact === 'function');
+}
+
+/**
+ * Opens the device's full native Contacts list (via Android ACTION_PICK in the APK,
+ * or the browser Contact Picker API when available) and returns the selected contact.
+ */
+export function pickEbirrDeviceContact(timeoutMs = 120000): Promise<EbirrPickedContact> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve({ ok: false, reason: 'unsupported' });
+  }
+
+  const bridge = getEbirrBridge();
+  if (bridge && typeof bridge.pickPhoneContact === 'function') {
+    return new Promise<EbirrPickedContact>((resolve) => {
+      let settled = false;
+      let timer: number | null = null;
+
+      const finish = (res: EbirrPickedContact) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        window.removeEventListener('ebirr-contact-picked', onEvent as EventListener);
+        resolve(res);
+      };
+
+      const handlePayload = (raw: unknown) => {
+        if (!raw || typeof raw !== 'object') {
+          finish({ ok: false, reason: 'error' });
+          return;
+        }
+        const obj = raw as EbirrPickedContact;
+        if (obj.ok && (obj.phone || obj.name)) {
+          finish({
+            ok: true,
+            name: typeof obj.name === 'string' ? obj.name.trim() : '',
+            phone: typeof obj.phone === 'string' ? obj.phone.trim() : '',
+          });
+          return;
+        }
+        finish({ ok: false, reason: typeof obj.reason === 'string' ? obj.reason : 'cancelled' });
+      };
+
+      const onEvent = (ev: CustomEvent<EbirrPickedContact>) => {
+        handlePayload(ev?.detail);
+      };
+
+      window.__onEbirrContactPicked = (payload) => handlePayload(payload);
+      window.addEventListener('ebirr-contact-picked', onEvent as EventListener);
+
+      timer = window.setTimeout(() => {
+        finish({ ok: false, reason: 'timeout' });
+      }, timeoutMs);
+
+      try {
+        bridge.pickPhoneContact?.();
+      } catch {
+        finish({ ok: false, reason: 'error' });
+      }
+    });
+  }
+
+  const nav = navigator as Navigator & {
+    contacts?: {
+      select?: (
+        props: string[],
+        options?: { multiple?: boolean }
+      ) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+    };
+  };
+  if (nav.contacts && typeof nav.contacts.select === 'function') {
+    return nav.contacts
+      .select(['name', 'tel'], { multiple: false })
+      .then((results) => {
+        const first = Array.isArray(results) ? results[0] : undefined;
+        if (!first) return { ok: false, reason: 'cancelled' };
+        const phone = Array.isArray(first.tel) ? (first.tel[0] ?? '').trim() : '';
+        const name = Array.isArray(first.name) ? (first.name[0] ?? '').trim() : '';
+        if (!phone && !name) return { ok: false, reason: 'empty' };
+        return { ok: true, name, phone };
+      })
+      .catch(() => ({ ok: false, reason: 'cancelled' }));
+  }
+
+  return Promise.resolve({ ok: false, reason: 'unsupported' });
 }

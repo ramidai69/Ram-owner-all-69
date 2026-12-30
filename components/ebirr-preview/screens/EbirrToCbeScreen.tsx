@@ -18,9 +18,11 @@ import {
 } from '../components/PngSlice';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserProfile } from '../context/UserProfileContext';
+import { useLongPressAction } from '../hooks/useLongPressAction';
 import {
   isEbirrOtherBankNativeSupported,
   isEbirrOtherBankRealTransferNativeSupported,
+  pickEbirrDeviceContact,
   requestEbirrOtherBankRealTransfer,
   requestEbirrVerifyOtherBank,
   type EbirrRealTransferTx,
@@ -181,6 +183,7 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sendTimerRef = useRef<number | null>(null);
+  const lastAutoFilledNameRef = useRef<string | null>(null);
 
   const cbeContacts = profile.savedReceivers.filter(
     (r) =>
@@ -200,6 +203,47 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
       toastTimerRef.current = null;
     }, durationMs);
   };
+
+  const applyAccountNumberWithAutoFill = (raw: string, fallbackContactName?: string) => {
+    const sanitized = raw.replace(/[^\d]/g, '');
+    setAccountNumber(sanitized);
+    const trimmed = sanitized.trim();
+    const matched = trimmed ? findReceiverByAccount(trimmed, 'cbebirr') : undefined;
+    if (matched) {
+      setBeneficiaryName(matched.name);
+      lastAutoFilledNameRef.current = matched.name;
+      return;
+    }
+    if (fallbackContactName) {
+      setBeneficiaryName(fallbackContactName);
+      lastAutoFilledNameRef.current = fallbackContactName;
+      return;
+    }
+    if (
+      lastAutoFilledNameRef.current !== null &&
+      beneficiaryName === lastAutoFilledNameRef.current
+    ) {
+      setBeneficiaryName('');
+      lastAutoFilledNameRef.current = null;
+    }
+  };
+
+  const handleOpenPhoneContacts = () => {
+    void pickEbirrDeviceContact().then((res) => {
+      if (res.ok && res.phone) {
+        applyAccountNumberWithAutoFill(res.phone, res.name);
+        return;
+      }
+      if (res.reason === 'unsupported' || res.reason === 'unavailable') {
+        triggerToast('Phone contacts unavailable');
+      }
+    });
+  };
+
+  const contactButtonHandlers = useLongPressAction({
+    onClick: handleOpenPhoneContacts,
+    onLongPress: () => setContactsOpen(true),
+  });
 
   const handleVerify = () => {
     if (isOffline()) {
@@ -456,7 +500,7 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
             type="tel"
             inputMode="numeric"
             value={accountNumber}
-            onChange={(val) => setAccountNumber(val.replace(/[^\d]/g, ''))}
+            onChange={(val) => applyAccountNumberWithAutoFill(val)}
             coverRect={{ x: 26, y: 273, w: 590, h: 63 }}
             labelRect={{ x: 28, y: 271, w: 460, h: 24 }}
             inputRect={{ x: 28, y: 297, w: 586, h: 39 }}
@@ -468,7 +512,7 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
             sliceTop={FORM_SLICE_TOP}
             sliceHeight={FORM_SLICE_HEIGHT}
             aria-label="Select beneficiary contact"
-            onClick={() => setContactsOpen(true)}
+            {...contactButtonHandlers}
           />
 
           <ButtonLabelMask
@@ -490,7 +534,10 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
           <FloatingField
             label={t.beneficiaryName}
             value={beneficiaryName}
-            onChange={setBeneficiaryName}
+            onChange={(val) => {
+              lastAutoFilledNameRef.current = null;
+              setBeneficiaryName(val);
+            }}
             coverRect={{ x: 26, y: 541, w: 666, h: 63 }}
             labelRect={{ x: 28, y: 539, w: 420, h: 24 }}
             inputRect={{ x: 28, y: 565, w: 662, h: 39 }}

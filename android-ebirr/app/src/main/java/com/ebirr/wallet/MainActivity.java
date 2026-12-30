@@ -3,6 +3,7 @@ package com.ebirr.wallet;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -14,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.PixelCopy;
@@ -41,6 +43,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://appassets.androidplatform.net/ebirr.html";
+    private static final int REQ_PICK_CONTACT = 4207;
 
     public static volatile MainActivity currentInstance = null;
     public static volatile boolean isExpectingUssdResponse = false;
@@ -345,6 +348,70 @@ public class MainActivity extends Activity {
             }
         }
         CallBridgeHelper.handleWebPermissionResult(requestCode, grantResults);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_CONTACT) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            dispatchContactResult(false, "", "", "cancelled");
+            return;
+        }
+        Uri contactUri = data.getData();
+        Cursor cursor = null;
+        try {
+            String[] projection = new String[] {
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+            };
+            cursor = getContentResolver().query(contactUri, projection, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                String phone = numIdx >= 0 ? cursor.getString(numIdx) : "";
+                String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                dispatchContactResult(true, name == null ? "" : name.trim(), phone == null ? "" : phone.trim(), "");
+            } else {
+                dispatchContactResult(false, "", "", "empty");
+            }
+        } catch (Throwable err) {
+            dispatchContactResult(false, "", "", "error");
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void openNativeContactPicker() {
+        try {
+            Intent pickIntent = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+            startActivityForResult(pickIntent, REQ_PICK_CONTACT);
+        } catch (Throwable err) {
+            dispatchContactResult(false, "", "", "unavailable");
+        }
+    }
+
+    private void dispatchContactResult(boolean ok, String name, String phone, String reason) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("ok", ok);
+                obj.put("name", name == null ? "" : name);
+                obj.put("phone", phone == null ? "" : phone);
+                obj.put("reason", reason == null ? "" : reason);
+                String json = obj.toString();
+                String js = "(function(){try{var d=" + json + ";"
+                    + "if(typeof window.__onEbirrContactPicked==='function'){window.__onEbirrContactPicked(d);}"
+                    + "window.dispatchEvent(new CustomEvent('ebirr-contact-picked',{detail:d}));"
+                    + "}catch(e){}})();";
+                webView.evaluateJavascript(js, null);
+            } catch (Throwable ignored) {}
+        });
     }
 
     private void maybeAdvanceStartupPermissions() {
@@ -728,6 +795,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void markRemoteUssdHandled(String requestId, int appliedReplySeq, boolean cancelled) {
             CallBridgeHelper.markRemoteUssdHandled(activity, requestId, appliedReplySeq, cancelled);
+        }
+
+        @JavascriptInterface
+        public void pickPhoneContact() {
+            runOnUiThread(MainActivity.this::openNativeContactPicker);
         }
     }
 }
