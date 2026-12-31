@@ -6108,7 +6108,19 @@ export default function CBEBirrFullscreenApp() {
     if (ussdCancelledRef.current) return;
     if ((resolvedName || '').trim() === '__CBE_USSD_CANCELLED__') return;
     const cleanName = sanitizeResolvedReceiverName(resolvedName);
-    if (!cleanName) return;
+    if (!cleanName) {
+      if (activeUssdContextRef.current === 'cbe_account' && (resolvedName || '').trim()) {
+        setIsResolvingUssdReceiver(false);
+        activeUssdContextRef.current = null;
+        if (typeof window !== 'undefined' && (window as any).Android?.hideLoadingOverlay) {
+          try {
+            (window as any).Android.hideLoadingOverlay();
+          } catch {}
+        }
+        setTransferError('Could not validate receiver name: ' + String(resolvedName).trim().slice(0, 120));
+      }
+      return;
+    }
 
     if (ussdTimeoutTimerRef.current) {
       clearTimeout(ussdTimeoutTimerRef.current);

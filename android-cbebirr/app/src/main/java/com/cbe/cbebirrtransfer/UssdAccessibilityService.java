@@ -62,6 +62,8 @@ public class UssdAccessibilityService extends AccessibilityService {
     private boolean telebirrCbeReplyPending = false;
     private long telebirrCbeReplyPendingAtMs = 0L;
     private long telebirrCbeConfirmSeenAtMs = 0L;
+    private long telebirrCbeStuckSinceMs = 0L;
+    private String telebirrCbeStuckTag = "";
     private int lastBankAutoStage = 0;
     private long lastBankReplyAtMs = 0L;
     private String lastBankPageSig = "";
@@ -160,6 +162,8 @@ public class UssdAccessibilityService extends AccessibilityService {
                 AccessibilityNodeInfo root = resolveTelecomRoot(getRootInActiveWindow(), null);
                 if (root != null) {
                     extractAndForward(root, "");
+                } else if ("*127#cbe".equals(pendingLocalDialCode)) {
+                    handleTelebirrCbeStuck("no-dialog", "No USSD dialog visible", System.currentTimeMillis(), 15000L, 650L);
                 }
             } catch (Throwable ignored) {
             }
@@ -587,6 +591,8 @@ public class UssdAccessibilityService extends AccessibilityService {
         telebirrCbeReplyPending = false;
         telebirrCbeReplyPendingAtMs = 0L;
         telebirrCbeConfirmSeenAtMs = 0L;
+        telebirrCbeStuckSinceMs = 0L;
+        telebirrCbeStuckTag = "";
         lastBankAutoStage = 0;
         lastBankReplyAtMs = 0L;
         lastBankPageSig = "";
@@ -1365,6 +1371,24 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
     }
 
+    private void handleTelebirrCbeStuck(String tag, String fullText, long now, long maxWaitMs, long recheckDelayMs) {
+        String safeTag = tag != null ? tag : "stuck";
+        if (!safeTag.equals(telebirrCbeStuckTag) || telebirrCbeStuckSinceMs == 0L) {
+            telebirrCbeStuckTag = safeTag;
+            telebirrCbeStuckSinceMs = now;
+        }
+        if ((now - telebirrCbeStuckSinceMs) >= maxWaitMs) {
+            String snippet = fullText != null ? fullText.replaceAll("\\s+", " ").trim() : "";
+            if (snippet.length() > 140) {
+                snippet = snippet.substring(0, 140);
+            }
+            cancelLocalUssdSession("Telebirr *127# [" + safeTag + "]: " + snippet);
+            return;
+        }
+        mainHandler.removeCallbacks(telebirrRecheckRunnable);
+        mainHandler.postDelayed(telebirrRecheckRunnable, recheckDelayMs);
+    }
+
     private void handleTelebirrCbeLookupEvent(AccessibilityNodeInfo rootNode, String rawFullText) {
         long now = System.currentTimeMillis();
         String fullText = normalizeTelebirrUssdText(rawFullText);
@@ -1421,11 +1445,11 @@ public class UssdAccessibilityService extends AccessibilityService {
             return;
         }
         if (isRunningBanner) {
-            mainHandler.removeCallbacks(telebirrRecheckRunnable);
-            mainHandler.postDelayed(telebirrRecheckRunnable, 700L);
+            handleTelebirrCbeStuck("running", fullText, now, 12000L, 700L);
             return;
         }
         if (!hasEditable) {
+            handleTelebirrCbeStuck("no-input", fullText, now, 5000L, 600L);
             return;
         }
 
@@ -1475,7 +1499,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             && (fullText.contains("99") || Pattern.compile("(?m)^\\s*2\\s*[.):\\-]?\\s*[A-Za-z\\u1200-\\u137F]").matcher(fullText).find());
         boolean hasCbeBankEntry = Pattern.compile("(?:የ?ኢትዮጵያ\\s*)?ንግድ\\s*ባንክ|Commercial\\s*Bank(?:\\s*of\\s*Ethiopia)?|\\bCBE\\b", Pattern.CASE_INSENSITIVE)
             .matcher(fullText).find();
-        boolean hasNext99 = Pattern.compile("\\b99\\s*[.):\\-]?\\s*(?:ቀጣይ|Next)", Pattern.CASE_INSENSITIVE)
+        boolean hasNext99 = Pattern.compile("\\b99\\s*[.):\\-]?\\s*(?:ቀጣይ|ተጨማሪ|Next|More)", Pattern.CASE_INSENSITIVE)
             .matcher(fullText).find();
         boolean isToBankSubmenu = (fullText.contains("ወደ ቴሌብር") || lowerText.contains("to telebirr"))
             && (fullText.contains("ወደ ባንክ")
@@ -1483,7 +1507,9 @@ public class UssdAccessibilityService extends AccessibilityService {
                 || lowerText.contains("to bank")
                 || lowerText.contains("to wallet"));
         boolean isBankListPage = !isToBankSubmenu && hasNumberedMenu && (
-            fullText.contains("ባንክ ይምረጡ")
+            hasCbeBankEntry
+                || (hasNext99 && lastTelebirrCbeStage >= 2)
+                || fullText.contains("ባንክ ይምረጡ")
                 || fullText.contains("ባንክይምረጡ")
                 || lowerText.contains("select bank")
                 || fullText.contains("ዓባይ")
@@ -1556,13 +1582,19 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         if (stage == 0 || reply.isEmpty()) {
+            handleTelebirrCbeStuck("unrecognized-s" + lastTelebirrCbeStage, fullText, now, 4500L, 600L);
             return;
         }
+        telebirrCbeStuckSinceMs = 0L;
+        telebirrCbeStuckTag = "";
         boolean sameStageOrPage = isNext99
             ? (pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L)
             : (stage == lastTelebirrCbeStage && pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L);
         if (!sameStageOrPage) {
             sendTelebirrCbeStepReplyAsync(stage, reply, pageSig, isNext99);
+        } else {
+            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+            mainHandler.postDelayed(telebirrRecheckRunnable, 650L);
         }
     }
 
