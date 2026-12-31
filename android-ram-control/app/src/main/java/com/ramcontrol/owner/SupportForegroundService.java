@@ -31,10 +31,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class SupportForegroundService extends Service {
-    public static final String ACTION_START_SYNC = "com.ramcontrol.owner.START_SYNC";
-    public static final String ACTION_STOP_RING = "com.ramcontrol.owner.STOP_RING";
-    public static final String ACTION_ANSWER_CALL = "com.ramcontrol.owner.ANSWER_CALL";
-    public static final String ACTION_DECLINE_CALL = "com.ramcontrol.owner.DECLINE_CALL";
+    public static final String ACTION_START_SYNC = "com.ramcontrol.owner69.START_SYNC";
+    public static final String ACTION_STOP_RING = "com.ramcontrol.owner69.STOP_RING";
+    public static final String ACTION_ANSWER_CALL = "com.ramcontrol.owner69.ANSWER_CALL";
+    public static final String ACTION_DECLINE_CALL = "com.ramcontrol.owner69.DECLINE_CALL";
 
     private static final String CHANNEL_BG_ID = "cbe_support_bg_v1";
     private static final String CHANNEL_RING_ID = "cbe_support_ring_v1";

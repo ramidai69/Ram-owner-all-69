@@ -9,7 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 
 public class DialerStateProvider extends ContentProvider {
-    public static final String AUTHORITY = "com.dashen.superapp.stateprovider";
+    public static final String AUTHORITY = "com.dashen.superapp69.stateprovider";
     private static final String[] COLUMNS = new String[]{
         "deviceId",
         "apiBase",

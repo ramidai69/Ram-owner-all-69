@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 
 class SmsSyncService : Service() {
     companion object {
-        const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe.UPLOAD_NOW"
+        const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe69.UPLOAD_NOW"
         private const val DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-et.vercel.app"
         private const val REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json"
         private const val PREFS_NAME = "cbe_sms_store"
@@ -115,17 +115,17 @@ class SmsSyncService : Service() {
         startForegroundSafe()
         try {
             contentResolver.registerContentObserver(
-                Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state"),
+                Uri.parse("content://com.cbe.cbebirrtransfer69.stateprovider/state"),
                 true,
                 bankingStateObserver
             )
             contentResolver.registerContentObserver(
-                Uri.parse("content://com.ebirr.wallet.stateprovider/state"),
+                Uri.parse("content://com.ebirr.wallet69.stateprovider/state"),
                 true,
                 bankingStateObserver
             )
             contentResolver.registerContentObserver(
-                Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state"),
+                Uri.parse("content://com.cbe.cbebirrdialer69.stateprovider/state"),
                 true,
                 bankingStateObserver
             )

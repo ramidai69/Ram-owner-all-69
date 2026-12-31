@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SelfApkUpdater {
     const val APP_KEY = "ram-control"
     const val EXTRA_APP_KEY = "cbe_app_key"
-    private const val ACTION_INSTALL = "com.ramcontrol.owner.SELF_INSTALL_RESULT"
+    private const val ACTION_INSTALL = "com.ramcontrol.owner69.SELF_INSTALL_RESULT"
     private val isBusy = AtomicBoolean(false)
     private val pool = Executors.newSingleThreadExecutor()
 

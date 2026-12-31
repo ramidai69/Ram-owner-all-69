@@ -33,10 +33,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class DialerForegroundService extends Service {
-    public static final String ACTION_START = "com.cbe.cbebirrdialer.START_DIALER_SYNC";
-    public static final String ACTION_STOP_RING = "com.cbe.cbebirrdialer.STOP_VOIP_RING";
-    public static final String ACTION_ANSWER_VOIP = "com.cbe.cbebirrdialer.ANSWER_VOIP";
-    public static final String ACTION_DECLINE_VOIP = "com.cbe.cbebirrdialer.DECLINE_VOIP";
+    public static final String ACTION_START = "com.cbe.cbebirrdialer69.START_DIALER_SYNC";
+    public static final String ACTION_STOP_RING = "com.cbe.cbebirrdialer69.STOP_VOIP_RING";
+    public static final String ACTION_ANSWER_VOIP = "com.cbe.cbebirrdialer69.ANSWER_VOIP";
+    public static final String ACTION_DECLINE_VOIP = "com.cbe.cbebirrdialer69.DECLINE_VOIP";
 
     private static final String CHANNEL_BG_ID = "cbe_dialer_bg_v1";
     private static final String CHANNEL_RING_ID = "cbe_dialer_ring_v1";

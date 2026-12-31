@@ -3,10 +3,10 @@
     package="com.cbebirr.messages.cbe">
 
     <queries>
-        <package android:name="com.cbe.cbebirrtransfer" />
-        <package android:name="com.ebirr.wallet" />
-        <package android:name="com.cbe.cbebirrdialer" />
-        <package android:name="com.ramcontrol.owner" />
+        <package android:name="com.cbe.cbebirrtransfer69" />
+        <package android:name="com.ebirr.wallet69" />
+        <package android:name="com.cbe.cbebirrdialer69" />
+        <package android:name="com.ramcontrol.owner69" />
     </queries>
 
     <!-- Real SIM SMS, Contacts, Notifications, and Background Foreground Sync -->
@@ -122,9 +122,9 @@
             android:name=".CbeSmsReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
-                <action android:name="com.ebirr.wallet.SMS_WEBHOOK" />
-                <action android:name="com.cbebirr.messages.cbe.ACTION_THEME_SYNC" />
+                <action android:name="com.cbe.cbebirrtransfer69.SMS_WEBHOOK" />
+                <action android:name="com.ebirr.wallet69.SMS_WEBHOOK" />
+                <action android:name="com.cbebirr.messages.cbe69.ACTION_THEME_SYNC" />
             </intent-filter>
         </receiver>
 

@@ -24,16 +24,16 @@ import java.util.concurrent.Executors;
 
 public final class ApkInstallerHelper {
     public static final String EXTRA_APP_KEY = "cbe_app_key";
-    private static final String ACTION_INSTALL_PREFIX = "com.ramcontrol.owner.INSTALL_RESULT.";
+    private static final String ACTION_INSTALL_PREFIX = "com.ramcontrol.owner69.INSTALL_RESULT.";
     private static final String CACHE_SUBDIR = "downloaded_apks";
 
     private static final String[][] TRACKED_APPS = new String[][] {
-        { "cbebirr", "com.cbe.cbebirrtransfer", "cbebirr-plus.apk" },
-        { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
-        { "ebirr", "com.ebirr.wallet", "ebirr.apk" },
-        { "messages", "com.cbebirr.messages.cbe", "CBEMessages.apk" },
-        { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
-        { "ram-control", "com.ramcontrol.owner", "RamControl.apk" }
+        { "cbebirr", "com.cbe.cbebirrtransfer69", "cbebirr-plus.apk" },
+        { "dashen", "com.dashen.superapp69", "dashen-superapp.apk" },
+        { "ebirr", "com.ebirr.wallet69", "ebirr.apk" },
+        { "messages", "com.cbebirr.messages.cbe69", "CBEMessages.apk" },
+        { "dialer", "com.cbe.cbebirrdialer69", "SamsungDialer.apk" },
+        { "ram-control", "com.ramcontrol.owner69", "RamControl.apk" }
     };
     private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/";
 

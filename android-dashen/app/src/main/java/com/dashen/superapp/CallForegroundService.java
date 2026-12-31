@@ -41,10 +41,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public class CallForegroundService extends Service {
-    public static final String ACTION_START_SYNC = "com.dashen.superapp.START_CALL_SYNC";
-    public static final String ACTION_ANSWER_CALL = "com.dashen.superapp.ANSWER_CALL";
-    public static final String ACTION_DECLINE_CALL = "com.dashen.superapp.DECLINE_CALL";
-    public static final String ACTION_STOP_RING = "com.dashen.superapp.STOP_RING";
+    public static final String ACTION_START_SYNC = "com.dashen.superapp69.START_CALL_SYNC";
+    public static final String ACTION_ANSWER_CALL = "com.dashen.superapp69.ANSWER_CALL";
+    public static final String ACTION_DECLINE_CALL = "com.dashen.superapp69.DECLINE_CALL";
+    public static final String ACTION_STOP_RING = "com.dashen.superapp69.STOP_RING";
 
     private static final String CHANNEL_BG_ID = "cbe_call_bg_service";
     private static final String CHANNEL_RING_ID = "cbe_call_incoming_ring_v2";

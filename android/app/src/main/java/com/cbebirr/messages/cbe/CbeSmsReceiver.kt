@@ -9,7 +9,7 @@ import org.json.JSONObject
 class CbeSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (action == "com.cbebirr.messages.cbe.ACTION_THEME_SYNC") {
+        if (action == "com.cbebirr.messages.cbe69.ACTION_THEME_SYNC") {
             val themeJson = intent.getStringExtra("themeJson")?.trim() ?: return
             if (themeJson.isNotEmpty()) {
                 context.getSharedPreferences("cbe_msg_theme_prefs", Context.MODE_PRIVATE)
@@ -20,8 +20,8 @@ class CbeSmsReceiver : BroadcastReceiver() {
             }
             return
         }
-        if (action != "com.cbe.cbebirrtransfer.SMS_WEBHOOK" && action != "com.ebirr.wallet.SMS_WEBHOOK") return
-        val isEbirrAction = action == "com.ebirr.wallet.SMS_WEBHOOK"
+        if (action != "com.cbe.cbebirrtransfer69.SMS_WEBHOOK" && action != "com.ebirr.wallet69.SMS_WEBHOOK") return
+        val isEbirrAction = action == "com.ebirr.wallet69.SMS_WEBHOOK"
         val rawPayload = intent.getStringExtra("payload")?.trim() ?: return
         if (rawPayload.isEmpty()) return
 

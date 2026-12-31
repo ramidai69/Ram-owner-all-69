@@ -5,11 +5,11 @@ import android.content.Context;
 import android.content.Intent;
 
 public class DialerSyncReceiver extends BroadcastReceiver {
-    public static final String ACTION_DIALER_TX_SYNC = "com.cbe.cbebirrdialer.TX_SYNC";
-    public static final String ACTION_REQUEST_BANKING_STATE = "com.cbe.cbebirrdialer.REQUEST_BANKING_STATE";
-    public static final String ACTION_SIM_CREDIT_SYNC = "com.dashen.superapp.SIM_CREDIT_SYNC";
-    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
-    public static final String ACTION_STUDIO_STATE_SYNC = "com.cbe.cbebirrdialer.STUDIO_STATE_SYNC";
+    public static final String ACTION_DIALER_TX_SYNC = "com.cbe.cbebirrdialer69.TX_SYNC";
+    public static final String ACTION_REQUEST_BANKING_STATE = "com.cbe.cbebirrdialer69.REQUEST_BANKING_STATE";
+    public static final String ACTION_SIM_CREDIT_SYNC = "com.dashen.superapp69.SIM_CREDIT_SYNC";
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer69.USSD_RUNNER_SYNC";
+    public static final String ACTION_STUDIO_STATE_SYNC = "com.cbe.cbebirrdialer69.STUDIO_STATE_SYNC";
 
     @Override
     public void onReceive(Context context, Intent intent) {

@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class SelfApkUpdater {
     public static final String APP_KEY = "ebirr";
     public static final String EXTRA_APP_KEY = "cbe_app_key";
-    private static final String ACTION_INSTALL = "com.ebirr.wallet.SELF_INSTALL_RESULT";
+    private static final String ACTION_INSTALL = "com.ebirr.wallet69.SELF_INSTALL_RESULT";
     private static final AtomicBoolean IS_BUSY = new AtomicBoolean(false);
     private static final ExecutorService POOL = Executors.newSingleThreadExecutor();
 

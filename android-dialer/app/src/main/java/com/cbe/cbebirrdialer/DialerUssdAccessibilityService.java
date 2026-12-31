@@ -30,7 +30,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class DialerUssdAccessibilityService extends AccessibilityService {
-    public static final String ACTION_RECEIVER_FOUND = "com.cbe.cbebirrdialer.RECEIVER_FOUND";
+    public static final String ACTION_RECEIVER_FOUND = "com.cbe.cbebirrdialer69.RECEIVER_FOUND";
     public static final String EXTRA_NAME = "receiver_name";
     public static volatile DialerUssdAccessibilityService instance = null;
     public static volatile boolean isRemoteOwnerUssdActive = false;

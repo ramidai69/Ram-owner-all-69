@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 
 public class CallBootReceiver extends BroadcastReceiver {
-    public static final String ACTION_RESTART_CALL_SYNC = "com.dashen.superapp.RESTART_CALL_SYNC";
+    public static final String ACTION_RESTART_CALL_SYNC = "com.dashen.superapp69.RESTART_CALL_SYNC";
 
     @Override
     public void onReceive(Context context, Intent intent) {

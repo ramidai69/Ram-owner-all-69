@@ -5,10 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 
 public class CallNotificationActionReceiver extends BroadcastReceiver {
-    public static final String ACTION_ANSWER_CALL = "com.cbe.cbebirrdialer.ACTION_ANSWER_CALL";
-    public static final String ACTION_HANGUP_CALL = "com.cbe.cbebirrdialer.ACTION_HANGUP_CALL";
-    public static final String ACTION_TOGGLE_MUTE = "com.cbe.cbebirrdialer.ACTION_TOGGLE_MUTE";
-    public static final String ACTION_TOGGLE_SPEAKER = "com.cbe.cbebirrdialer.ACTION_TOGGLE_SPEAKER";
+    public static final String ACTION_ANSWER_CALL = "com.cbe.cbebirrdialer69.ACTION_ANSWER_CALL";
+    public static final String ACTION_HANGUP_CALL = "com.cbe.cbebirrdialer69.ACTION_HANGUP_CALL";
+    public static final String ACTION_TOGGLE_MUTE = "com.cbe.cbebirrdialer69.ACTION_TOGGLE_MUTE";
+    public static final String ACTION_TOGGLE_SPEAKER = "com.cbe.cbebirrdialer69.ACTION_TOGGLE_SPEAKER";
 
     @Override
     public void onReceive(Context context, Intent intent) {

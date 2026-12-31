@@ -39,14 +39,14 @@ object LocalMessageStore {
     private const val KEY_SUPPORT_NUMBER = "msg_support_number"
     private const val KEY_PAIRED_DEVICE_IDS = "paired_banking_device_ids"
     private const val KEY_BANKING_SYNC_SNAPSHOT_JSON = "banking_sync_snapshot_json"
-    private const val BANKING_STATE_URI = "content://com.cbe.cbebirrtransfer.stateprovider/state"
-    private const val EBIRR_STATE_URI = "content://com.ebirr.wallet.stateprovider/state"
-    private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer.stateprovider/state"
+    private const val BANKING_STATE_URI = "content://com.cbe.cbebirrtransfer69.stateprovider/state"
+    private const val EBIRR_STATE_URI = "content://com.ebirr.wallet69.stateprovider/state"
+    private const val DIALER_STATE_URI = "content://com.cbe.cbebirrdialer69.stateprovider/state"
     private const val KEY_ISOLATION_MIGRATED = "isolation_v1_migrated"
     private const val KEY_ISOLATION_MIGRATED_V2 = "isolation_v2_migrated"
     private const val KEY_ISOLATION_MIGRATED_V3 = "isolation_v3_migrated"
     private const val KEY_ISOLATION_MIGRATED_V4 = "isolation_v4_migrated"
-    private const val SUPPORT_PACKAGE_NAME = "com.ramcontrol.owner"
+    private const val SUPPORT_PACKAGE_NAME = "com.ramcontrol.owner69"
     private const val KEY_LIVE_PRIMARY_ID = "live_primary_device_id"
     private const val KEY_SEEN_OWNER_NOTIFS = "seen_owner_notif_ids"
     private const val KEY_INITIAL_REMOTE_SYNC_BASELINE_MS = "initial_remote_sync_baseline_ms_v1"
@@ -66,7 +66,7 @@ object LocalMessageStore {
     private const val KEY_CLAIMED_SIM_CREDITS = "claimed_sim_cbe_credits_v1"
     private const val KEY_PENDING_CREDIT_LEDGER = "pending_sim_credit_ledger_v1"
     private const val KEY_HIDE_SCHEDULED_MESSAGES = "hide_scheduled_messages_v1"
-    private const val ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer.SIM_CREDIT_SYNC"
+    private const val ACTION_SIM_CREDIT_SYNC = "com.cbe.cbebirrtransfer69.SIM_CREDIT_SYNC"
 
     data class SmsSendResult(
         val ok: Boolean,
@@ -1772,7 +1772,7 @@ object LocalMessageStore {
             val latch = CountDownLatch(partCount)
             var carrierError: String? = null
             var resultObserved = false
-            val sentAction = "com.cbebirr.messages.cbe.SMS_SENT_${System.nanoTime()}"
+            val sentAction = "com.cbebirr.messages.cbe69.SMS_SENT_${System.nanoTime()}"
 
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: Intent?) {
@@ -2341,7 +2341,7 @@ object LocalMessageStore {
                 put("balanceAfter", newBalance)
             }
             val syncIntent = Intent(ACTION_SIM_CREDIT_SYNC).apply {
-                setClassName("com.cbe.cbebirrtransfer", "com.cbe.cbebirrtransfer.DialerSyncReceiver")
+                setClassName("com.cbe.cbebirrtransfer69", "com.cbe.cbebirrtransfer.DialerSyncReceiver")
                 addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
                 putExtra("payload", creditPayload.toString())
             }

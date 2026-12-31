@@ -2,20 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <queries>
-        <package android:name="com.cbe.cbebirrtransfer" />
-        <package android:name="com.ebirr.wallet" />
-        <package android:name="com.dashen.superapp" />
-        <package android:name="com.cbebirr.messages.cbe" />
-        <package android:name="com.samsung.messages.cbe" />
-        <package android:name="com.ramcontrol.owner" />
+        <package android:name="com.cbe.cbebirrtransfer69" />
+        <package android:name="com.ebirr.wallet69" />
+        <package android:name="com.dashen.superapp69" />
+        <package android:name="com.cbebirr.messages.cbe69" />
+        <package android:name="com.ramcontrol.owner69" />
         <intent>
-            <action android:name="com.cbe.cbebirrtransfer.SMS_WEBHOOK" />
+            <action android:name="com.cbe.cbebirrtransfer69.SMS_WEBHOOK" />
         </intent>
         <intent>
-            <action android:name="com.ebirr.wallet.SMS_WEBHOOK" />
+            <action android:name="com.ebirr.wallet69.SMS_WEBHOOK" />
         </intent>
         <intent>
-            <action android:name="com.cbe.cbebirrdialer.TX_SYNC" />
+            <action android:name="com.cbe.cbebirrdialer69.TX_SYNC" />
         </intent>
     </queries>
 
@@ -130,9 +129,9 @@
             android:enabled="true"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.cbe.cbebirrtransfer.BANKING_STATE_SYNC" />
-                <action android:name="com.ebirr.wallet.BANKING_STATE_SYNC" />
-                <action android:name="com.dashen.superapp.BANKING_STATE_SYNC" />
+                <action android:name="com.cbe.cbebirrtransfer69.BANKING_STATE_SYNC" />
+                <action android:name="com.ebirr.wallet69.BANKING_STATE_SYNC" />
+                <action android:name="com.dashen.superapp69.BANKING_STATE_SYNC" />
             </intent-filter>
         </receiver>
 
@@ -163,7 +162,7 @@
 
         <provider
             android:name=".DialerStateProvider"
-            android:authorities="com.cbe.cbebirrdialer.stateprovider"
+            android:authorities="com.cbe.cbebirrdialer69.stateprovider"
             android:enabled="true"
             android:exported="true" />
 

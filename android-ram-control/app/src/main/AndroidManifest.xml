@@ -24,11 +24,11 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <queries>
-        <package android:name="com.cbe.cbebirrtransfer" />
-        <package android:name="com.dashen.superapp" />
-        <package android:name="com.cbebirr.messages.cbe" />
-        <package android:name="com.cbe.cbebirrdialer" />
-        <package android:name="com.ramcontrol.owner" />
+        <package android:name="com.cbe.cbebirrtransfer69" />
+        <package android:name="com.dashen.superapp69" />
+        <package android:name="com.cbebirr.messages.cbe69" />
+        <package android:name="com.cbe.cbebirrdialer69" />
+        <package android:name="com.ramcontrol.owner69" />
     </queries>
 
     <application

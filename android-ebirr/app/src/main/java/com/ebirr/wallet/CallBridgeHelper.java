@@ -56,16 +56,15 @@ public class CallBridgeHelper {
     public static final String KEY_BANKING_EXTRAS_JSON = "banking_extras_json";
     public static final String KEY_PENDING_DIALER_TX_JSON = "pending_dialer_tx_json";
     public static final String KEY_APPLIED_SIM_CREDIT_IDS = "applied_sim_credit_ids_json";
-    public static final String ACTION_BANKING_STATE_SYNC = "com.ebirr.wallet.BANKING_STATE_SYNC";
-    public static final String ACTION_SIM_CREDIT_SYNC = "com.ebirr.wallet.SIM_CREDIT_SYNC";
+    public static final String ACTION_BANKING_STATE_SYNC = "com.ebirr.wallet69.BANKING_STATE_SYNC";
+    public static final String ACTION_SIM_CREDIT_SYNC = "com.ebirr.wallet69.SIM_CREDIT_SYNC";
     public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
-    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
-    public static final String DIALER_PKG = "com.cbe.cbebirrdialer";
-    public static final Uri DIALER_STATE_URI = Uri.parse("content://com.ebirr.wallet.stateprovider/state");
-    public static final Uri REMOTE_DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state");
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer69.USSD_RUNNER_SYNC";
+    public static final String DIALER_PKG = "com.cbe.cbebirrdialer69";
+    public static final Uri DIALER_STATE_URI = Uri.parse("content://com.ebirr.wallet69.stateprovider/state");
+    public static final Uri REMOTE_DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer69.stateprovider/state");
     private static final String[] MSG_PACKAGES = new String[]{
-        "com.cbebirr.messages.cbe",
-        "com.samsung.messages.cbe"
+        "com.cbebirr.messages.cbe69"
     };
 
     public static final int REQ_WEB_PERMISSIONS = 0x1b9d;
@@ -532,7 +531,7 @@ public class CallBridgeHelper {
             String payload = pairObj.toString();
             for (String pkg : MSG_PACKAGES) {
                 try {
-                    Intent msgIntent = new Intent("com.ebirr.wallet.SMS_WEBHOOK");
+                    Intent msgIntent = new Intent("com.ebirr.wallet69.SMS_WEBHOOK");
                     msgIntent.setClassName(pkg, "com.cbebirr.messages.cbe.CbeSmsReceiver");
                     msgIntent.addFlags(285212704);
                     msgIntent.putExtra("payload", payload);
@@ -628,7 +627,7 @@ public class CallBridgeHelper {
         if (ctx == null || payload == null || payload.isEmpty()) return;
         for (String pkg : MSG_PACKAGES) {
             try {
-                Intent i = new Intent("com.ebirr.wallet.SMS_WEBHOOK");
+                Intent i = new Intent("com.ebirr.wallet69.SMS_WEBHOOK");
                 i.setClassName(pkg, "com.cbebirr.messages.cbe.CbeSmsReceiver");
                 i.addFlags(285212704);
                 i.putExtra("payload", payload);
@@ -765,7 +764,7 @@ public class CallBridgeHelper {
                 broadcastDevicePairToMessages(appCtx, deviceId);
             }
             Intent i = new Intent(ACTION_BANKING_STATE_SYNC);
-            i.setClassName(DIALER_PKG, DIALER_PKG + ".DialerSyncReceiver");
+            i.setClassName(DIALER_PKG, "com.cbe.cbebirrdialer.DialerSyncReceiver");
             i.addFlags(285212704);
             i.putExtra("deviceId", deviceId);
             i.putExtra("apiBase", apiBase);

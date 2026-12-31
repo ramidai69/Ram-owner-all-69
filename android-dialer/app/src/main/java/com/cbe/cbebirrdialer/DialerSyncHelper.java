@@ -62,7 +62,7 @@ public class DialerSyncHelper {
     public static final String KEY_LAST_REMOTE_ACTION_RESULT_JSON = "last_remote_action_result_json_v1";
     public static final String KEY_USSD_HANDLED_JSON = "ussd_handled_json_v1";
     public static final String KEY_USSD_RUNNER_APP = "ussd_runner_app_v1";
-    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer.USSD_RUNNER_SYNC";
+    public static final String ACTION_USSD_RUNNER_SYNC = "com.cbe.cbebirrdialer69.USSD_RUNNER_SYNC";
     public static final String DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-et.vercel.app";
     public static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
@@ -75,13 +75,19 @@ public class DialerSyncHelper {
     public static final String KEY_DASHEN_SNAPSHOT_JSON = "dashen_snapshot_json";
     public static final String KEY_DASHEN_EXTRAS_JSON = "dashen_extras_json";
 
-    public static final String BANKING_PKG = "com.cbe.cbebirrtransfer";
-    public static final String EBIRR_PKG = "com.ebirr.wallet";
-    public static final String DASHEN_PKG = "com.dashen.superapp";
-    public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer.stateprovider/state");
-    public static final Uri EBIRR_STATE_URI = Uri.parse("content://com.ebirr.wallet.stateprovider/state");
-    public static final Uri DASHEN_STATE_URI = Uri.parse("content://com.dashen.superapp.stateprovider/state");
-    public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer.stateprovider/state");
+    public static final String BANKING_PKG = "com.cbe.cbebirrtransfer69";
+    public static final String EBIRR_PKG = "com.ebirr.wallet69";
+    public static final String DASHEN_PKG = "com.dashen.superapp69";
+    public static final Uri BANKING_STATE_URI = Uri.parse("content://com.cbe.cbebirrtransfer69.stateprovider/state");
+    public static final Uri EBIRR_STATE_URI = Uri.parse("content://com.ebirr.wallet69.stateprovider/state");
+    public static final Uri DASHEN_STATE_URI = Uri.parse("content://com.dashen.superapp69.stateprovider/state");
+    public static final Uri DIALER_STATE_URI = Uri.parse("content://com.cbe.cbebirrdialer69.stateprovider/state");
+
+    private static String getReceiverClassName(String pkg) {
+        if (EBIRR_PKG.equals(pkg)) return "com.ebirr.wallet.DialerSyncReceiver";
+        if (DASHEN_PKG.equals(pkg)) return "com.dashen.superapp.DialerSyncReceiver";
+        return "com.cbe.cbebirrtransfer.DialerSyncReceiver";
+    }
 
     public static final int REQ_DIALER_PERMISSIONS = 0x2b11;
     public static final int REQ_DEFAULT_DIALER = 0x2b12;
@@ -254,8 +260,8 @@ public class DialerSyncHelper {
         pullFromBankingProvider(ctx);
         for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG, DASHEN_PKG}) {
             try {
-                Intent i = new Intent("com.cbe.cbebirrdialer.REQUEST_BANKING_STATE");
-                i.setClassName(pkg, pkg + ".DialerSyncReceiver");
+                Intent i = new Intent("com.cbe.cbebirrdialer69.REQUEST_BANKING_STATE");
+                i.setClassName(pkg, getReceiverClassName(pkg));
                 i.addFlags(285212704);
                 ctx.getApplicationContext().sendBroadcast(i);
             } catch (Throwable ignored) {
@@ -318,8 +324,8 @@ public class DialerSyncHelper {
                 }
                 ed.apply();
             }
-            Intent i = new Intent("com.cbe.cbebirrdialer.STUDIO_STATE_SYNC");
-            i.setClassName(targetPkg, targetPkg + ".DialerSyncReceiver");
+            Intent i = new Intent("com.cbe.cbebirrdialer69.STUDIO_STATE_SYNC");
+            i.setClassName(targetPkg, getReceiverClassName(targetPkg));
             i.addFlags(285212704);
             i.putExtra("brand", cleanBrand);
             if (!mergedSnapStr.isEmpty()) i.putExtra("syncSnapshotJson", mergedSnapStr);
@@ -462,7 +468,7 @@ public class DialerSyncHelper {
             for (String pkg : new String[]{BANKING_PKG, EBIRR_PKG}) {
                 try {
                     Intent syncIntent = new Intent(ACTION_USSD_RUNNER_SYNC);
-                    syncIntent.setClassName(pkg, pkg + ".DialerSyncReceiver");
+                    syncIntent.setClassName(pkg, getReceiverClassName(pkg));
                     syncIntent.addFlags(285212704);
                     syncIntent.putExtra("ussdRunnerApp", normalized);
                     ctx.getApplicationContext().sendBroadcast(syncIntent);
@@ -1801,8 +1807,8 @@ public class DialerSyncHelper {
                 }
             }
             String targetPkg = isEbirrTx ? EBIRR_PKG : BANKING_PKG;
-            Intent i = new Intent("com.cbe.cbebirrdialer.TX_SYNC");
-            i.setClassName(targetPkg, targetPkg + ".DialerSyncReceiver");
+            Intent i = new Intent("com.cbe.cbebirrdialer69.TX_SYNC");
+            i.setClassName(targetPkg, getReceiverClassName(targetPkg));
             i.addFlags(285212704);
             i.putExtra("payload", txJsonStr);
             appCtx.sendBroadcast(i);
@@ -1813,19 +1819,11 @@ public class DialerSyncHelper {
     public static void sendSmsIpc(Context ctx, String payload) {
         if (ctx == null || payload == null || payload.isEmpty()) return;
         try {
-            Intent i1 = new Intent("com.cbe.cbebirrtransfer.SMS_WEBHOOK");
-            i1.setClassName("com.cbebirr.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
+            Intent i1 = new Intent("com.cbe.cbebirrtransfer69.SMS_WEBHOOK");
+            i1.setClassName("com.cbebirr.messages.cbe69", "com.cbebirr.messages.cbe.CbeSmsReceiver");
             i1.addFlags(285212704);
             i1.putExtra("payload", payload);
             ctx.sendBroadcast(i1);
-        } catch (Throwable ignored) {
-        }
-        try {
-            Intent i2 = new Intent("com.cbe.cbebirrtransfer.SMS_WEBHOOK");
-            i2.setClassName("com.samsung.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
-            i2.addFlags(285212704);
-            i2.putExtra("payload", payload);
-            ctx.sendBroadcast(i2);
         } catch (Throwable ignored) {
         }
     }
@@ -2290,7 +2288,7 @@ public class DialerSyncHelper {
         try {
             String clean = phone != null ? phone.trim() : "";
             Uri smsUri = Uri.parse("smsto:" + Uri.encode(clean));
-            String[] preferredPkgs = new String[]{"com.samsung.messages.cbe", "com.cbebirr.messages.cbe"};
+            String[] preferredPkgs = new String[]{"com.cbebirr.messages.cbe69"};
             PackageManager pm = ctx.getPackageManager();
             for (String pkg : preferredPkgs) {
                 try {

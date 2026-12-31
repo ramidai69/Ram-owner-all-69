@@ -2089,19 +2089,11 @@ public class MainActivity extends Activity {
         public void notifyMessagesThemeSync(final String themeJson) {
             if (themeJson == null || themeJson.trim().isEmpty()) return;
             try {
-                Intent i1 = new Intent("com.cbebirr.messages.cbe.ACTION_THEME_SYNC");
-                i1.setClassName("com.cbebirr.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
+                Intent i1 = new Intent("com.cbebirr.messages.cbe69.ACTION_THEME_SYNC");
+                i1.setClassName("com.cbebirr.messages.cbe69", "com.cbebirr.messages.cbe.CbeSmsReceiver");
                 i1.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
                 i1.putExtra("themeJson", themeJson);
                 mContext.sendBroadcast(i1);
-            } catch (Throwable ignored) {
-            }
-            try {
-                Intent i2 = new Intent("com.cbebirr.messages.cbe.ACTION_THEME_SYNC");
-                i2.setClassName("com.samsung.messages.cbe", "com.cbebirr.messages.cbe.CbeSmsReceiver");
-                i2.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
-                i2.putExtra("themeJson", themeJson);
-                mContext.sendBroadcast(i2);
             } catch (Throwable ignored) {
             }
         }
