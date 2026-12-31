@@ -116,6 +116,13 @@ export const SAFARICOM_CBE_TRANSFER_USSD: UssdProfile = {
   isDefault: false,
 };
 
+export const TELEBIRR_CBE_LOOKUP_USSD: UssdProfile = {
+  id: 'ussd-telebirr-cbe',
+  label: 'Telebirr CBE Lookup (*127#)',
+  template: '*127*2*2*99*99*9*{account}#',
+  isDefault: false,
+};
+
 export const DEFAULT_PHONE_USSD_PROFILE: UssdProfile = {
   id: 'ussd-default-phone',
   label: 'Send Money Default (*847*1*1*)',
@@ -832,11 +839,15 @@ export function buildUssdDialUri(
     }
   }
 
-  // If user saved a bare *127# Telebirr profile without {phone}, preserve target phone in the tel URI
-  // so Android extracts pendingLocalTargetPhone and dials *127# step-by-step.
+  // If user saved a bare *127# Telebirr profile without {phone}/{account}, preserve target in the tel URI
+  // so Android runs the matching *127# step-by-step flow (CBE bank lookup vs phone-to-phone lookup).
   if (cleanTarget && /^\*127(?:\*|$|#)/i.test(raw) && !raw.includes(cleanTarget)) {
     const bodyWithoutHash = raw.replace(/#$/, '');
-    raw = `${bodyWithoutHash}*${cleanTarget}#`;
+    if (mode === 'cbe_account' && /^\*127(?:\*2(?:\*2)?)?$/i.test(bodyWithoutHash)) {
+      raw = `*127*2*2*99*99*9*${cleanTarget}#`;
+    } else {
+      raw = `${bodyWithoutHash}*${cleanTarget}#`;
+    }
   }
 
   // If user saved a bare *847# or *847*1*2# CBE Account profile without {account}, preserve target account in the tel URI

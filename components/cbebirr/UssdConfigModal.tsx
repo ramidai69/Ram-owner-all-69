@@ -389,19 +389,34 @@ export function UssdConfigModal({
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!ussdFormLabel.trim()) {
-                                    setUssdFormLabel('Safaricom M-PESA (*733*3*1*1*)');
-                                  }
-                                  setUssdFormTemplate('*733*3*1*1*{account}*{amount}#');
-                                  if (ussdFormError) setUssdFormError('');
-                                }}
-                                className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer transition-colors"
-                              >
-                                + Safaricom (*733#)
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('Safaricom M-PESA (*733*3*1*1*)');
+                                    }
+                                    setUssdFormTemplate('*733*3*1*1*{account}*{amount}#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer transition-colors"
+                                >
+                                  + Safaricom (*733#)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!ussdFormLabel.trim()) {
+                                      setUssdFormLabel('Telebirr CBE Lookup (*127#)');
+                                    }
+                                    setUssdFormTemplate('*127*2*2*99*99*9*{account}#');
+                                    if (ussdFormError) setUssdFormError('');
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-200 cursor-pointer transition-colors"
+                                >
+                                  + Telebirr CBE (*127#)
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>

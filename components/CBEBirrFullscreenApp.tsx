@@ -152,6 +152,7 @@ import {
   sanitizeResolvedReceiverName,
   DEFAULT_USSD_PROFILE,
   SAFARICOM_CBE_TRANSFER_USSD,
+  TELEBIRR_CBE_LOOKUP_USSD,
   DEFAULT_PHONE_USSD_PROFILE,
   TELEBIRR_PHONE_USSD_PROFILE,
   DEFAULT_WALLET_USSD_PROFILE,
@@ -583,7 +584,11 @@ export default function CBEBirrFullscreenApp() {
     appLang,
     isBalanceShown,
     isRewardShown,
-    ussdProfilesJson: JSON.stringify([DEFAULT_USSD_PROFILE, SAFARICOM_CBE_TRANSFER_USSD]),
+    ussdProfilesJson: JSON.stringify([
+      DEFAULT_USSD_PROFILE,
+      SAFARICOM_CBE_TRANSFER_USSD,
+      TELEBIRR_CBE_LOOKUP_USSD,
+    ]),
     activeUssdId: DEFAULT_USSD_PROFILE.id,
     phoneUssdProfilesJson: JSON.stringify([DEFAULT_PHONE_USSD_PROFILE, TELEBIRR_PHONE_USSD_PROFILE]),
     activePhoneUssdId: DEFAULT_PHONE_USSD_PROFILE.id,
@@ -3630,6 +3635,7 @@ export default function CBEBirrFullscreenApp() {
   const [ussdProfiles, setUssdProfiles] = useState<UssdProfile[]>([
     DEFAULT_USSD_PROFILE,
     SAFARICOM_CBE_TRANSFER_USSD,
+    TELEBIRR_CBE_LOOKUP_USSD,
   ]);
   const [activeUssdId, setActiveUssdId] = useState<string>(DEFAULT_USSD_PROFILE.id);
   const [phoneUssdProfiles, setPhoneUssdProfiles] = useState<UssdProfile[]>([
@@ -4699,7 +4705,11 @@ export default function CBEBirrFullscreenApp() {
             );
           }
         }
-        let loadedUssdList: UssdProfile[] = [DEFAULT_USSD_PROFILE, SAFARICOM_CBE_TRANSFER_USSD];
+        let loadedUssdList: UssdProfile[] = [
+          DEFAULT_USSD_PROFILE,
+          SAFARICOM_CBE_TRANSFER_USSD,
+          TELEBIRR_CBE_LOOKUP_USSD,
+        ];
         const storedUssdProfiles = localStorage.getItem('cbebirr_ussd_profiles');
         if (storedUssdProfiles) {
           const parsedProfiles = JSON.parse(storedUssdProfiles);
@@ -4720,10 +4730,21 @@ export default function CBEBirrFullscreenApp() {
               loadedUssdList = [...loadedUssdList, SAFARICOM_CBE_TRANSFER_USSD];
               localStorage.setItem('cbebirr_safaricom_ussd_seeded', '1');
             }
+            const hasTelebirrCbeProfile = loadedUssdList.some(
+              (p: UssdProfile) =>
+                p.id === TELEBIRR_CBE_LOOKUP_USSD.id ||
+                String(p.template || '').replace(/\s+/g, '').startsWith('*127')
+            );
+            const telebirrCbeSeeded = localStorage.getItem('cbebirr_telebirr_cbe_ussd_seeded') === '1';
+            if (!hasTelebirrCbeProfile && !telebirrCbeSeeded) {
+              loadedUssdList = [...loadedUssdList, TELEBIRR_CBE_LOOKUP_USSD];
+              localStorage.setItem('cbebirr_telebirr_cbe_ussd_seeded', '1');
+            }
             setUssdProfiles(loadedUssdList);
           }
         } else {
           localStorage.setItem('cbebirr_safaricom_ussd_seeded', '1');
+          localStorage.setItem('cbebirr_telebirr_cbe_ussd_seeded', '1');
           setUssdProfiles(loadedUssdList);
         }
         const storedActiveUssd = localStorage.getItem('cbebirr_active_ussd_id');
@@ -6483,8 +6504,12 @@ export default function CBEBirrFullscreenApp() {
 
     // Android WebView bridge (Runs silently behind full-screen loading overlay)
     const androidBridge = typeof window !== 'undefined' ? (window as any).Android : undefined;
-    const isSafaricomTemplate = /^\*733(?:\*|$|#)/i.test(String(activeProfile.template || '').trim());
-    if (!isSafaricomTemplate && androidBridge?.dialCbeLookupUSSD) {
+    const rawTpl = String(activeProfile.template || '').trim();
+    const isSafaricomTemplate = /^\*733(?:\*|$|#)/i.test(rawTpl);
+    const isTelebirrTemplate = /^\*127(?:\*|$|#)/i.test(rawTpl);
+    if (isTelebirrTemplate && androidBridge?.dialTelebirrCbeLookupUSSD) {
+      androidBridge.dialTelebirrCbeLookupUSSD(ussdUri, cleanAcc);
+    } else if (!isSafaricomTemplate && !isTelebirrTemplate && androidBridge?.dialCbeLookupUSSD) {
       androidBridge.dialCbeLookupUSSD(ussdUri, cleanAcc, '');
     } else if (androidBridge?.dialUSSD) {
       androidBridge.dialUSSD(ussdUri);

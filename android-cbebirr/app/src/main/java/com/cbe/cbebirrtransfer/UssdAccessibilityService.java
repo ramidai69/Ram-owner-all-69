@@ -55,6 +55,15 @@ public class UssdAccessibilityService extends AccessibilityService {
     private boolean hasTriedTelebirrMenuFallback = false;
     private boolean telebirrReplyPending = false;
     private long telebirrReplyPendingAtMs = 0L;
+    private int lastTelebirrCbeStage = 0;
+    private long lastTelebirrCbeReplyAtMs = 0L;
+    private String lastTelebirrCbePageSig = "";
+    private int lastTelebirrCbeNextCount = 0;
+    private boolean telebirrCbeReplyPending = false;
+    private long telebirrCbeReplyPendingAtMs = 0L;
+    private boolean telebirrCbeCancelSent = false;
+    private long telebirrCbeCancelSentAtMs = 0L;
+    private String telebirrCbeResolvedName = "";
     private int lastBankAutoStage = 0;
     private long lastBankReplyAtMs = 0L;
     private String lastBankPageSig = "";
@@ -156,6 +165,27 @@ public class UssdAccessibilityService extends AccessibilityService {
                 }
             } catch (Throwable ignored) {
             }
+        }
+    };
+    private final Runnable telebirrCbeCancelFallbackRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!MainActivity.isExpectingUssdResponse || isRemoteOwnerUssdActive) {
+                return;
+            }
+            if (!"*127#cbe".equals(pendingLocalDialCode) || !telebirrCbeCancelSent) {
+                return;
+            }
+            String resolved = telebirrCbeResolvedName;
+            if (resolved == null || resolved.trim().isEmpty()) {
+                return;
+            }
+            AccessibilityNodeInfo root = null;
+            try {
+                root = resolveTelecomRoot(getRootInActiveWindow(), null);
+            } catch (Throwable ignored) {
+            }
+            finishTelebirrCbeAfterCancel(root, resolved);
         }
     };
     private final Runnable bankRecheckRunnable = new Runnable() {
@@ -451,6 +481,25 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalBankNameHints = "Transfer to CBE Account";
     }
 
+    public static void setPendingLocalTelebirrCbeLookupMeta(String bankAccount) {
+        pendingRealCbeTransferActive = false;
+        pendingRealCbeMode = "cbe";
+        pendingRealCbeAccount = "";
+        pendingRealCbeAmount = "";
+        pendingRealCbePin = "";
+        pendingRealBankId = "";
+        pendingRealBankMenuNum = "";
+        pendingRealBankHints = "";
+        pendingLocalPhoneLookupPin = "696969";
+        realCbeResolvedName = "";
+        pendingLocalDialCode = "*127#cbe";
+        pendingLocalTargetPhone = "";
+        pendingLocalBankAccount = bankAccount != null ? bankAccount.trim() : "";
+        pendingLocalBankId = "cbe";
+        pendingLocalBankMenuNum = "9";
+        pendingLocalBankNameHints = "ንግድ ባንክ|ንግድባንክ|CBE|Commercial Bank";
+    }
+
     public static boolean isRealCbeTransferActive() {
         return pendingRealCbeTransferActive;
     }
@@ -551,6 +600,15 @@ public class UssdAccessibilityService extends AccessibilityService {
         hasTriedTelebirrMenuFallback = false;
         telebirrReplyPending = false;
         telebirrReplyPendingAtMs = 0L;
+        lastTelebirrCbeStage = 0;
+        lastTelebirrCbeReplyAtMs = 0L;
+        lastTelebirrCbePageSig = "";
+        lastTelebirrCbeNextCount = 0;
+        telebirrCbeReplyPending = false;
+        telebirrCbeReplyPendingAtMs = 0L;
+        telebirrCbeCancelSent = false;
+        telebirrCbeCancelSentAtMs = 0L;
+        telebirrCbeResolvedName = "";
         lastBankAutoStage = 0;
         lastBankReplyAtMs = 0L;
         lastBankPageSig = "";
@@ -573,6 +631,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         realOtherBankNextCount = 0;
         mainHandler.removeCallbacks(mpesaPage2FallbackRunnable);
         mainHandler.removeCallbacks(telebirrRecheckRunnable);
+        mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
         mainHandler.removeCallbacks(bankRecheckRunnable);
         mainHandler.removeCallbacks(walletMpesaRecheckRunnable);
         mainHandler.removeCallbacks(realCbeRecheckRunnable);
@@ -1228,6 +1287,393 @@ public class UssdAccessibilityService extends AccessibilityService {
         } catch (Throwable ignored) {
             telebirrReplyPending = false;
         }
+    }
+
+    private void sendTelebirrCbeStepReplyAsync(
+        final int stage,
+        final String replyText,
+        final String pageSig,
+        final boolean isNextPage99,
+        final boolean isCancelZero
+    ) {
+        if (replyText == null || replyText.trim().isEmpty()) return;
+        final long startMs = System.currentTimeMillis();
+        if (telebirrCbeReplyPending && (startMs - telebirrCbeReplyPendingAtMs) < 1200L) {
+            return;
+        }
+        final String cleanReply = replyText.trim();
+        try {
+            AccessibilityNodeInfo root = resolveTelecomRoot(getRootInActiveWindow(), null);
+            if (root == null) return;
+            AccessibilityNodeInfo input = findFirstEditableNode(root);
+            if (input == null) return;
+
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            if (input.isClickable()) {
+                input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cleanReply);
+            boolean setOk = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (!setOk) {
+                mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                mainHandler.postDelayed(telebirrRecheckRunnable, 350L);
+                return;
+            }
+
+            telebirrCbeReplyPending = true;
+            telebirrCbeReplyPendingAtMs = startMs;
+            lastCapturedTime = startMs;
+
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!MainActivity.isExpectingUssdResponse || isRemoteOwnerUssdActive) {
+                            telebirrCbeReplyPending = false;
+                            return;
+                        }
+                        AccessibilityNodeInfo freshRoot = resolveTelecomRoot(getRootInActiveWindow(), null);
+                        if (freshRoot == null) {
+                            telebirrCbeReplyPending = false;
+                            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, 450L);
+                            return;
+                        }
+                        // Safety guard: never send a navigation reply once the receiver name confirm screen is up.
+                        if (!isCancelZero) {
+                            String currentText = getAllText(freshRoot);
+                            String maybeName = parseTelebirrCbeAccountName(currentText);
+                            if (maybeName != null && !maybeName.isEmpty()) {
+                                telebirrCbeReplyPending = false;
+                                telebirrCbeResolvedName = maybeName;
+                                telebirrCbeCancelSent = true;
+                                telebirrCbeCancelSentAtMs = System.currentTimeMillis();
+                                String cancelOpt = extractMenuOptionNumber(
+                                    currentText,
+                                    "(?:ለመሰረዝ|ሰርዝ|Cancel)",
+                                    "0"
+                                );
+                                mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
+                                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 4500L);
+                                sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
+                                return;
+                            }
+                        }
+                        AccessibilityNodeInfo freshInput = findFirstEditableNode(freshRoot);
+                        if (freshInput != null) {
+                            CharSequence curTxt = freshInput.getText();
+                            if (curTxt == null || !cleanReply.equals(curTxt.toString().trim())) {
+                                freshInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                                Bundle retryArgs = new Bundle();
+                                retryArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cleanReply);
+                                freshInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, retryArgs);
+                            }
+                        }
+                        boolean clicked = clickButtonByLabels(
+                            freshRoot,
+                            new String[]{"Send", "SEND", "Reply", "REPLY", "OK", "Ok", "Submit", "Confirm", "ላክ", "እሺ"}
+                        );
+                        long doneMs = System.currentTimeMillis();
+                        telebirrCbeReplyPending = false;
+                        if (clicked) {
+                            lastTelebirrCbeStage = stage;
+                            lastTelebirrCbeReplyAtMs = doneMs;
+                            if (!isCancelZero) {
+                                lastTelebirrCbePageSig = pageSig != null ? pageSig : "";
+                                if (isNextPage99) {
+                                    lastTelebirrCbeNextCount++;
+                                }
+                            } else {
+                                telebirrCbeCancelSent = true;
+                                telebirrCbeCancelSentAtMs = doneMs;
+                            }
+                            lastCapturedTime = doneMs;
+                            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, isCancelZero ? 750L : 1050L);
+                        } else {
+                            lastCapturedTime = 0L;
+                            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, 450L);
+                        }
+                    } catch (Throwable ignored) {
+                        telebirrCbeReplyPending = false;
+                    }
+                }
+            }, 170L);
+        } catch (Throwable ignored) {
+            telebirrCbeReplyPending = false;
+        }
+    }
+
+    private void finishTelebirrCbeAfterCancel(AccessibilityNodeInfo rootNode, final String accountName) {
+        if (accountName == null || accountName.trim().isEmpty()) {
+            return;
+        }
+        final String cleanAccountName = accountName.trim().replaceAll("\\s+", " ");
+        mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
+        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
+        resetLocalUssdPaginationState();
+        clearPendingLocalUssdMeta();
+        MainActivity.isExpectingUssdResponse = false;
+        lastCapturedTime = System.currentTimeMillis();
+
+        AccessibilityNodeInfo closeRoot = resolveTelecomRoot(rootNode, null);
+        if (closeRoot == null) {
+            try {
+                closeRoot = resolveTelecomRoot(getRootInActiveWindow(), null);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (closeRoot != null) {
+            boolean clickedClose = clickButtonByLabels(
+                closeRoot,
+                new String[]{"OK", "Ok", "ok", "እሺ", "Cancel", "CANCEL", "Dismiss", "Close", "End", "Stop", "ይቅር", "ዝጋ"}
+            );
+            if (!clickedClose) {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+        }
+        try {
+            Intent mainIntent = new Intent(this, MainActivity.class);
+            mainIntent.addFlags(0x30020000);
+            startActivity(mainIntent);
+        } catch (Exception ignored) {
+        }
+
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                Intent broadcast = new Intent(ACTION_RECEIVER_FOUND);
+                broadcast.setPackage(getPackageName());
+                broadcast.putExtra(EXTRA_NAME, cleanAccountName);
+                sendBroadcast(broadcast);
+
+                if (MainActivity.currentInstance != null) {
+                    MainActivity.currentInstance.setReceiverNameFromService(cleanAccountName);
+                }
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        hideLoadingOverlay();
+                        clearTransferSnapshot();
+                        if (MainActivity.currentInstance != null) {
+                            MainActivity.currentInstance.onTransferOverlayHidden();
+                        }
+                    }
+                }, 950L);
+            }
+        }, 380L);
+    }
+
+    private void handleTelebirrCbeLookupEvent(AccessibilityNodeInfo rootNode, String fullText) {
+        long now = System.currentTimeMillis();
+        String lowerText = fullText.toLowerCase(Locale.US);
+
+        if (telebirrCbeCancelSent && !telebirrCbeResolvedName.isEmpty()) {
+            boolean isCancelConfirmDialog = fullText.contains("ጥያቄውን ሰርዘዋል")
+                || fullText.contains("ሰርዘዋል")
+                || lowerText.contains("cancelled")
+                || lowerText.contains("canceled")
+                || lowerText.contains("request cancelled")
+                || !hasEditableNode(rootNode);
+            boolean isRunningBanner = lowerText.contains("ussd code running")
+                || lowerText.contains("running ussd")
+                || lowerText.contains("please wait")
+                || fullText.contains("በማሄድ ላይ")
+                || fullText.contains("በማስኬድ ላይ")
+                || fullText.contains("ይጠብቁ");
+            if (isRunningBanner) {
+                mainHandler.removeCallbacks(telebirrRecheckRunnable);
+                mainHandler.postDelayed(telebirrRecheckRunnable, 650L);
+                return;
+            }
+            if (isCancelConfirmDialog || (now - telebirrCbeCancelSentAtMs) >= 2800L) {
+                finishTelebirrCbeAfterCancel(rootNode, telebirrCbeResolvedName);
+            }
+            return;
+        }
+
+        if (telebirrCbeReplyPending && (now - telebirrCbeReplyPendingAtMs) < 1200L) {
+            return;
+        }
+
+        boolean hasEditable = hasEditableNode(rootNode);
+        String parsedName = parseTelebirrCbeAccountName(fullText);
+        if (parsedName != null && !parsedName.isEmpty()) {
+            telebirrCbeResolvedName = parsedName;
+            if (hasEditable) {
+                String cancelOpt = extractMenuOptionNumber(fullText, "(?:ለመሰረዝ|ሰርዝ|Cancel)", "0");
+                telebirrCbeCancelSent = true;
+                telebirrCbeCancelSentAtMs = now;
+                mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
+                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 4500L);
+                sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
+            } else {
+                finishTelebirrCbeAfterCancel(rootNode, parsedName);
+            }
+            return;
+        }
+
+        boolean isRunningBanner = lowerText.contains("ussd code running")
+            || lowerText.contains("running ussd")
+            || lowerText.contains("ussd running")
+            || lowerText.contains("running code")
+            || lowerText.contains("please wait")
+            || fullText.contains("በማሄድ ላይ")
+            || fullText.contains("በማስኬድ ላይ")
+            || fullText.contains("በመጫን ላይ")
+            || fullText.contains("ይጠብቁ");
+        boolean isErrorDialog = !isRunningBanner && !hasEditable && (
+            lowerText.contains("invalid")
+                || lowerText.contains("incorrect")
+                || lowerText.contains("connection problem")
+                || lowerText.contains("unknown application")
+                || lowerText.contains("unable to process")
+                || lowerText.contains("not registered")
+                || lowerText.contains("unregistered")
+                || lowerText.contains("failed")
+                || lowerText.contains("wrong")
+                || lowerText.contains("mmi")
+                || lowerText.contains("try again")
+                || lowerText.contains("system busy")
+                || fullText.contains("ይቅርታ")
+                || fullText.contains("ስህተት")
+                || fullText.contains("የተሳሳተ")
+                || fullText.contains("ያልተሳካ")
+                || fullText.contains("አልተሳካም")
+                || fullText.contains("አልተመዘገበም")
+                || fullText.contains("አልተቻለም")
+                || fullText.contains("ትክክል አይደለም")
+                || fullText.contains("ደግመው ይሞክሩ")
+        );
+        if (isErrorDialog) {
+            cancelLocalUssdSession("Telebirr *127# CBE USSD error");
+            return;
+        }
+        if (isRunningBanner) {
+            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+            mainHandler.postDelayed(telebirrRecheckRunnable, 700L);
+            return;
+        }
+        if (!hasEditable) {
+            return;
+        }
+
+        boolean isConfirmScreen = fullText.contains("የአካውንቱ ባለቤት")
+            || fullText.contains("ያረጋግጡ")
+            || fullText.contains("1.አዎ")
+            || fullText.contains("1. አዎ")
+            || lowerText.contains("please confirm");
+        if (isConfirmScreen) {
+            return;
+        }
+
+        int stage = 0;
+        String reply = "";
+        boolean isNext99 = false;
+        String pageSig = buildBankPageSignature(fullText);
+
+        boolean hasNumberedMenu = Pattern.compile("(?m)^\\s*\\d{1,2}\\s*[.):\\-]?\\s*[A-Za-z\\u1200-\\u137F]").matcher(fullText).find()
+            && (fullText.contains("99") || Pattern.compile("(?m)^\\s*2\\s*[.):\\-]?\\s*[A-Za-z\\u1200-\\u137F]").matcher(fullText).find());
+        boolean hasCbeBankEntry = Pattern.compile("(?:የ?ኢትዮጵያ\\s*)?ንግድ\\s*ባንክ|Commercial\\s*Bank(?:\\s*of\\s*Ethiopia)?|\\bCBE\\b", Pattern.CASE_INSENSITIVE)
+            .matcher(fullText).find();
+        boolean hasNext99 = Pattern.compile("\\b99\\s*[.):\\-]?\\s*(?:ቀጣይ|Next)", Pattern.CASE_INSENSITIVE)
+            .matcher(fullText).find();
+        boolean isToBankSubmenu = (fullText.contains("ወደ ቴሌብር") || lowerText.contains("to telebirr"))
+            && (fullText.contains("ወደ ባንክ")
+                || fullText.contains("ወደ ዋሌት")
+                || lowerText.contains("to bank")
+                || lowerText.contains("to wallet"));
+        boolean isBankListPage = !isToBankSubmenu && hasNumberedMenu && (
+            fullText.contains("ባንክ ይምረጡ")
+                || fullText.contains("ባንክይምረጡ")
+                || lowerText.contains("select bank")
+                || fullText.contains("ዓባይ")
+                || fullText.contains("አዲስ ባንክ")
+                || fullText.contains("አዋሽ")
+                || fullText.contains("አቢሲንያ")
+                || fullText.contains("ብርሃን")
+                || fullText.contains("ዳሽን")
+                || fullText.contains("ንግድባንክ")
+                || fullText.contains("ንግድ ባንክ")
+        );
+
+        // Stage 5: Account number prompt (e.g., "የባንክ አካውንት ቁጥርዎን ያስገቡ")
+        if (!hasNumberedMenu && (
+            fullText.contains("የባንክ አካውንት")
+                || fullText.contains("አካውንት ቁጥርዎን")
+                || fullText.contains("አካውንት ቁጥር")
+                || fullText.contains("ሒሳብ ቁጥር")
+                || fullText.contains("ሂሳብ ቁጥር")
+                || lowerText.contains("bank account")
+                || lowerText.contains("account number")
+        )) {
+            stage = 5;
+            reply = pendingLocalBankAccount;
+        // Stage 4: Bank list page containing Commercial Bank of Ethiopia ("9.ንግድባንክ")
+        } else if (isBankListPage && hasCbeBankEntry) {
+            stage = 4;
+            reply = extractMenuOptionNumber(
+                fullText,
+                "(?:(?:የ?ኢትዮጵያ\\s*)?ንግድ\\s*ባንክ|Commercial\\s*Bank(?:\\s*of\\s*Ethiopia)?|\\bCBE\\b)",
+                "9"
+            );
+        // Stage 3: Bank list pages before CBE — paginate with "99" ("ቀጣይ")
+        } else if (isBankListPage && hasNext99) {
+            if (pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L) {
+                return;
+            }
+            if (lastTelebirrCbeNextCount >= 8) {
+                cancelLocalUssdSession("CBE bank option not found in Telebirr *127# menu.");
+                return;
+            }
+            stage = 3;
+            reply = "99";
+            isNext99 = true;
+        // Stage 2: Send Money menu -> "2. ወደ ባንክ"
+        } else if (isToBankSubmenu) {
+            stage = 2;
+            reply = extractMenuOptionNumber(fullText, "(?:ወደ\\s*ባንክ|To\\s*Bank)", "2");
+        // Stage 1: Telebirr main menu -> "2. ገንዘብ መላክ"
+        } else if ((fullText.contains("ገንዘብ መላክ") || lowerText.contains("send money"))
+            && (fullText.contains("ሚስጥር ቁጥር")
+                || fullText.contains("ፋይናንሺያል")
+                || fullText.contains("አየር ሰዓት")
+                || fullText.contains("አየርሰዓት")
+                || fullText.contains("ቴሌብር")
+                || lowerText.contains("telebirr")
+                || lowerText.contains("financial")
+                || lowerText.contains("airtime"))
+            && !fullText.contains("ወደ ቴሌብር")
+            && !lowerText.contains("to telebirr")) {
+            stage = 1;
+            reply = extractMenuOptionNumber(fullText, "(?:ገንዘብ\\s*መላክ|Send\\s*Money)", "2");
+        }
+
+        if (stage == 0 || reply.isEmpty()) {
+            return;
+        }
+        boolean sameStageOrPage = isNext99
+            ? (pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L)
+            : (stage == lastTelebirrCbeStage && pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L);
+        if (!sameStageOrPage) {
+            sendTelebirrCbeStepReplyAsync(stage, reply, pageSig, isNext99, false);
+        }
+    }
+
+    public static String parseTelebirrCbeAccountName(String text) {
+        if (text == null) return "";
+        Matcher m = Pattern.compile(
+            "(?is)(?:የአካውንቱ\\s*ባለቤት\\s*ስም|የአካውንት\\s*ባለቤት\\s*ስም|የሂሳብ\\s*ባለቤት\\s*ስም|የሒሳብ\\s*ባለቤት\\s*ስም|Account\\s*Holder(?:\\s*Name)?)\\s*[:\\-–—\\s]+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'&/-]{1,120}?)(?=\\s*(?:ያረጋግጡ|1\\s*[.):\\-]?\\s*(?:አዎ|yes|ok|confirm|continue|ቀጥል|እሺ)|0\\s*[.):\\-]?\\s*(?:ለመሰረዝ|ሰርዝ|አቋርጥ|cancel)|Account\\s*(?:Number|No\\.?)|Bank\\s*Account|Amount|Enter|Fee|Service|Charge|Commission|Total|Transfer|Please\\s*confirm|Cancel|Send|OK|ላክ|ይቅር|የባንክ|የሂሳብ|የሒሳብ|አካውንት|ስልክ|ቁጥር|መጠን|ብር|$))"
+        ).matcher(text);
+        if (m.find()) {
+            String g = sanitizeAccountNamePrefix(m.group(1));
+            if (g.length() >= 2) {
+                return g;
+            }
+        }
+        return "";
     }
 
     private static String buildBankPageSignature(String fullText) {
@@ -2440,6 +2886,11 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
         }
 
+        if ("*127#cbe".equals(pendingLocalDialCode) && !pendingLocalBankAccount.isEmpty()) {
+            handleTelebirrCbeLookupEvent(rootNode, fullText);
+            return;
+        }
+
         // Handle Page 2 of Safaricom M-PESA (*733#) after auto-sending "99"
         if (hasSentMpesaNextPage && !pendingMpesaPartialName.isEmpty()) {
             if (!hasMpesaNextPage(fullText) && isMpesaFinalConfirmScreen(fullText)) {
@@ -3454,8 +3905,12 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     public static String parseAccountName(String text) {
         if (text == null) return "";
+        String telebirrCbeName = parseTelebirrCbeAccountName(text);
+        if (telebirrCbeName != null && !telebirrCbeName.isEmpty()) {
+            return telebirrCbeName;
+        }
         Matcher m1 = Pattern.compile(
-            "(?is)(?:To\\s*Account\\s*Name|Account\\s*(?:Name|Holder(?:\\s*Name)?)|Holder(?:'s)?\\s*Name|Receiver(?:'s)?\\s*Name|Recipient(?:'s)?\\s*Name|Customer\\s*Name|Beneficiary(?:\\s*Name)?|Owner(?:'s)?\\s*Name|Full\\s*Name|(?<=^|\\r?\\n|\\s)Name|(?<=^|\\r?\\n|\\s)Receiver|የሂሳብ\\s*ባለቤት(?:\\s*ስም)?|የሒሳብ\\s*ባለቤት(?:\\s*ስም)?|የባለቤቱ?\\s*ስም|የተቀባዩ?\\s*ስም|የደንበኛ\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|የአካውንት\\s*ስም|ስም|ተቀባይ)(?:\\s*[:\\-]\\s*|\\s+(?=[A-Za-z\\u1200-\\u137F]))([A-Za-z\\u1200-\\u137F\\s.'&/-]+?)(?=\\s*(?:\\r?\\n|Bank\\s*Account|Account(?:\\s*(?:Number|No\\.?)|\\s*[:\\-])|AccountNo|Acc\\.?\\s*No\\.?|Bank\\s*[:\\-]|Branch\\s*[:\\-]|Mobile\\s*(?:No\\.?|Number)|Phone\\s*(?:Number|No\\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\\s*[.):\\-]?\\s*OK|0\\s*[.):\\-]?\\s*Cancel|1\\s*[.):\\-]?\\s*ቀጥል|0\\s*[.):\\-]?\\s*አቋርጥ|1\\s*[.):\\-]?\\s*አዎ|0\\s*[.):\\-]?\\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))"
+            "(?is)(?:To\\s*Account\\s*Name|Account\\s*(?:Name|Holder(?:\\s*Name)?)|Holder(?:'s)?\\s*Name|Receiver(?:'s)?\\s*Name|Recipient(?:'s)?\\s*Name|Customer\\s*Name|Beneficiary(?:\\s*Name)?|Owner(?:'s)?\\s*Name|Full\\s*Name|(?<=^|\\r?\\n|\\s)Name|(?<=^|\\r?\\n|\\s)Receiver|የአካውንቱ\\s*ባለቤት(?:\\s*ስም)?|የሂሳብ\\s*ባለቤት(?:\\s*ስም)?|የሒሳብ\\s*ባለቤት(?:\\s*ስም)?|የባለቤቱ?\\s*ስም|የተቀባዩ?\\s*ስም|የደንበኛ\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|የአካውንት\\s*ስም|ስም|ተቀባይ)(?:\\s*[:\\-]\\s*|\\s+(?=[A-Za-z\\u1200-\\u137F]))([A-Za-z\\u1200-\\u137F\\s.'&/-]+?)(?=\\s*(?:\\r?\\n|Bank\\s*Account|Account(?:\\s*(?:Number|No\\.?)|\\s*[:\\-])|AccountNo|Acc\\.?\\s*No\\.?|Bank\\s*[:\\-]|Branch\\s*[:\\-]|Mobile\\s*(?:No\\.?|Number)|Phone\\s*(?:Number|No\\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\\s*[.):\\-]?\\s*OK|0\\s*[.):\\-]?\\s*Cancel|1\\s*[.):\\-]?\\s*ቀጥል|0\\s*[.):\\-]?\\s*አቋርጥ|1\\s*[.):\\-]?\\s*አዎ|0\\s*[.):\\-]?\\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))"
         ).matcher(text);
         if (m1.find()) {
             String g = sanitizeAccountNamePrefix(m1.group(1));

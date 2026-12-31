@@ -402,10 +402,22 @@ public class MainActivity extends Activity {
                 extractedPhone = "0" + pm.group(1);
             }
         }
-        final boolean isTelebirrStepByStep = cleanCode.startsWith("*127") && !extractedPhone.isEmpty();
+        String telebirrCbeAccountFromUri = "";
+        if (cleanCode.startsWith("*127*2*2*")) {
+            java.util.regex.Matcher tcm = java.util.regex.Pattern
+                .compile("^\\*127\\*2\\*2\\*(?:99\\*)*(?:\\d{1,2}\\*)?([A-Za-z0-9]{9,24})(?:\\*[^#]*)?#$")
+                .matcher(cleanCode);
+            if (tcm.find() && tcm.group(1) != null) {
+                telebirrCbeAccountFromUri = tcm.group(1).trim();
+            }
+        }
+        final boolean isTelebirrCbeStepByStep = !telebirrCbeAccountFromUri.isEmpty();
+        final boolean isTelebirrStepByStep = !isTelebirrCbeStepByStep
+            && cleanCode.startsWith("*127")
+            && !extractedPhone.isEmpty();
         String bankMenuFromUri = "";
         String bankAccFromUri = "";
-        if (!isTelebirrStepByStep && cleanCode.startsWith("*733*3*1*")) {
+        if (!isTelebirrCbeStepByStep && !isTelebirrStepByStep && cleanCode.startsWith("*733*3*1*")) {
             java.util.regex.Matcher bm = java.util.regex.Pattern
                 .compile("^\\*733\\*3\\*1\\*(?:99\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*\\d+)?#$")
                 .matcher(cleanCode);
@@ -414,14 +426,17 @@ public class MainActivity extends Activity {
                 bankAccFromUri = bm.group(2).trim();
             }
         }
-        final boolean isMpesaDirectCbeLookup = !isTelebirrStepByStep
+        final boolean isMpesaDirectCbeLookup = !isTelebirrCbeStepByStep
+            && !isTelebirrStepByStep
             && "1".equals(bankMenuFromUri)
             && !bankAccFromUri.isEmpty();
-        final boolean isMpesaBankStepByStep = !isTelebirrStepByStep
+        final boolean isMpesaBankStepByStep = !isTelebirrCbeStepByStep
+            && !isTelebirrStepByStep
             && !isMpesaDirectCbeLookup
             && !bankMenuFromUri.isEmpty()
             && !bankAccFromUri.isEmpty();
-        final boolean isMpesaWalletStepByStep = !isTelebirrStepByStep
+        final boolean isMpesaWalletStepByStep = !isTelebirrCbeStepByStep
+            && !isTelebirrStepByStep
             && !isMpesaBankStepByStep
             && !isMpesaDirectCbeLookup
             && cleanCode.startsWith("*733")
@@ -429,7 +444,7 @@ public class MainActivity extends Activity {
             && !extractedPhone.isEmpty();
         String cbeBankMenuFromUri = "";
         String cbeBankAccFromUri = "";
-        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
+        if (!isTelebirrCbeStepByStep && !isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
             && cleanCode.startsWith("*847*1*4*")) {
             java.util.regex.Matcher cbm = java.util.regex.Pattern
                 .compile("^\\*847\\*1\\*4\\*(?:[78]\\*)*(\\d{1,2})\\*([A-Za-z0-9]{4,24})(?:\\*[0-9.]+)?#$")
@@ -441,7 +456,7 @@ public class MainActivity extends Activity {
         }
         final boolean isCbe847BankStepByStep = !cbeBankMenuFromUri.isEmpty() && !cbeBankAccFromUri.isEmpty();
         String cbe847AccountFromUri = "";
-        if (!isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
+        if (!isTelebirrCbeStepByStep && !isTelebirrStepByStep && !isMpesaBankStepByStep && !isMpesaDirectCbeLookup && !isMpesaWalletStepByStep
             && !isCbe847BankStepByStep
             && cleanCode.startsWith("*847*1*2*")) {
             java.util.regex.Matcher cm = java.util.regex.Pattern
@@ -452,7 +467,8 @@ public class MainActivity extends Activity {
             }
         }
         final boolean isCbe847DirectAccount = !cbe847AccountFromUri.isEmpty();
-        final boolean isCbe847DirectPhone = !isTelebirrStepByStep
+        final boolean isCbe847DirectPhone = !isTelebirrCbeStepByStep
+            && !isTelebirrStepByStep
             && !isMpesaBankStepByStep
             && !isMpesaDirectCbeLookup
             && !isMpesaWalletStepByStep
@@ -460,12 +476,14 @@ public class MainActivity extends Activity {
             && !isCbe847DirectAccount
             && cleanCode.startsWith("*847*1*1*")
             && !extractedPhone.isEmpty();
-        final String effectiveDialUri = isTelebirrStepByStep
+        final String effectiveDialUri = (isTelebirrCbeStepByStep || isTelebirrStepByStep)
             ? "tel:*127%23"
             : ((isMpesaBankStepByStep || isMpesaWalletStepByStep)
                 ? "tel:*733%23"
                 : ((isCbe847BankStepByStep || isCbe847DirectAccount || isCbe847DirectPhone) ? "tel:*847%23" : rawTelUri));
-        if (isMpesaBankStepByStep) {
+        if (isTelebirrCbeStepByStep) {
+            UssdAccessibilityService.setPendingLocalTelebirrCbeLookupMeta(telebirrCbeAccountFromUri);
+        } else if (isMpesaBankStepByStep) {
             UssdAccessibilityService.setPendingLocalBankUssdMeta(
                 "*733#bank",
                 bankAccFromUri,
@@ -590,6 +608,39 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 fallbackActionCall("tel:*847%23");
+            }
+        });
+    }
+
+    private void executeSilentTelebirrCbeLookupUssd(
+        String ussdCode,
+        final String rawTelUri,
+        String targetAccount
+    ) {
+        if (!ensureUssdLookupReady()) {
+            return;
+        }
+        String cleanCode = ussdCode != null ? ussdCode.trim() : "";
+        String cleanAccount = targetAccount != null ? targetAccount.replaceAll("\\D", "").trim() : "";
+        if (cleanAccount.length() < 9 && !cleanCode.isEmpty()) {
+            java.util.regex.Matcher am = java.util.regex.Pattern
+                .compile("(\\d{9,18})")
+                .matcher(cleanCode);
+            if (am.find() && am.group(1) != null) {
+                cleanAccount = am.group(1).trim();
+            }
+        }
+        if (cleanAccount.isEmpty()) {
+            executeSilentUssd(cleanCode, rawTelUri);
+            return;
+        }
+        isExpectingUssdResponse = true;
+        ussdRequestTimestamp = System.currentTimeMillis();
+        UssdAccessibilityService.setPendingLocalTelebirrCbeLookupMeta(cleanAccount);
+        captureTransferSnapshotAndShowOverlay(new Runnable() {
+            @Override
+            public void run() {
+                fallbackActionCall("tel:*127%23");
             }
         });
     }
@@ -1544,6 +1595,23 @@ public class MainActivity extends Activity {
                         }
                     }
                     MainActivity.this.executeSilentCbeLookupUssd(decoded, ussdUri, account, pin);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dialTelebirrCbeLookupUSSD(final String ussdUri, final String account) {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    String decoded = ussdUri != null ? ussdUri.replace("tel:", "").replace("%23", "#") : "";
+                    if (ussdUri != null) {
+                        try {
+                            decoded = URLDecoder.decode(ussdUri.replace("tel:", ""), "UTF-8");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    MainActivity.this.executeSilentTelebirrCbeLookupUssd(decoded, ussdUri, account);
                 }
             });
         }
