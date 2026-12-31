@@ -4,9 +4,12 @@ export type ScreenStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
 
 export function sanitizeResolvedReceiverName(raw: string): string {
   let s = (raw || '')
+    .replace(/\u00A0|\u1361/g, ' ')
+    .replace(/[\u1365\u1366\uFF1A\u2236]/g, ':')
+    .replace(/[\u200B-\u200F\u2060\uFEFF]/g, '')
     .replace(/\b99\s*(?:ቀጣይ(?:\s*ገጽ)?|Next(?:\s*Page)?).*$/i, '')
     .replace(
-      /(?:^|\s)(?:ይላኩ|ለ?መላክ|ለ?ማውጣት|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\s*ነዎት)?|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|abort|no|ሰርዝ|አቋርጥ|አይ))(?:\s|$).*$/i,
+      /(?:^|\s)(?:እባክዎ|ይላኩ|ለ?መላክ|ለ?ማውጣት|ለ?መሰረዝ|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\s*ነዎት)?|ነዎት|የሚላከው|የሚላክ|መጠን|ብር|ቁጥር|ፒን|ሚስጥር|1\s*[.):\-]?\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\s*[.):\-]?\s*(?:cancel|abort|no|ሰርዝ|ለመሰረዝ|አቋርጥ|አይ)|enter\s*amount|account\s*(?:number|no\.?)|bank\s*account|amount)(?:[\s:.,;\-]|$).*$/i,
       ''
     )
     .replace(/\s+/g, ' ')
@@ -17,7 +20,7 @@ export function sanitizeResolvedReceiverName(raw: string): string {
       /^(?:የኢትዮጵያ\s*ንግድ\s*ባንክ\s*(?:ወደ|ለ)?|Commercial\s*Bank\s*of\s*Ethiopia\s*(?:to|for)?|CBE\s*Birr\s*(?:to|ወደ|ለ)?|CBEBirr\s*(?:to|ወደ|ለ)?|CBE\s*(?:to|ወደ|ለ)|ወደ|ለ|To|For)\s*[:\-–—]?\s*/i,
       ''
     )
-    .replace(/^[\s.:,;\-–—()?!]+|[\s.:,;\-–—()?!]+$/g, '')
+    .replace(/^[\s.:,;\-–—_()?!\u1361-\u1368]+|[\s.:,;\-–—_()?!\u1361-\u1368]+$/g, '')
     .trim();
   if (!s || s.length < 2 || !/[A-Za-z\u1200-\u137F]/.test(s)) return '';
   if (

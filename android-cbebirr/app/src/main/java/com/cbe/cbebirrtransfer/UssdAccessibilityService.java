@@ -63,6 +63,7 @@ public class UssdAccessibilityService extends AccessibilityService {
     private long telebirrCbeReplyPendingAtMs = 0L;
     private boolean telebirrCbeCancelSent = false;
     private long telebirrCbeCancelSentAtMs = 0L;
+    private long telebirrCbeConfirmSeenAtMs = 0L;
     private String telebirrCbeResolvedName = "";
     private int lastBankAutoStage = 0;
     private long lastBankReplyAtMs = 0L;
@@ -608,6 +609,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         telebirrCbeReplyPendingAtMs = 0L;
         telebirrCbeCancelSent = false;
         telebirrCbeCancelSentAtMs = 0L;
+        telebirrCbeConfirmSeenAtMs = 0L;
         telebirrCbeResolvedName = "";
         lastBankAutoStage = 0;
         lastBankReplyAtMs = 0L;
@@ -1355,7 +1357,7 @@ public class UssdAccessibilityService extends AccessibilityService {
                                     "0"
                                 );
                                 mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
-                                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 4500L);
+                                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 3500L);
                                 sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
                                 return;
                             }
@@ -1466,8 +1468,9 @@ public class UssdAccessibilityService extends AccessibilityService {
         }, 380L);
     }
 
-    private void handleTelebirrCbeLookupEvent(AccessibilityNodeInfo rootNode, String fullText) {
+    private void handleTelebirrCbeLookupEvent(AccessibilityNodeInfo rootNode, String rawFullText) {
         long now = System.currentTimeMillis();
+        String fullText = normalizeTelebirrUssdText(rawFullText);
         String lowerText = fullText.toLowerCase(Locale.US);
 
         if (telebirrCbeCancelSent && !telebirrCbeResolvedName.isEmpty()) {
@@ -1488,7 +1491,7 @@ public class UssdAccessibilityService extends AccessibilityService {
                 mainHandler.postDelayed(telebirrRecheckRunnable, 650L);
                 return;
             }
-            if (isCancelConfirmDialog || (now - telebirrCbeCancelSentAtMs) >= 2800L) {
+            if (isCancelConfirmDialog || (now - telebirrCbeCancelSentAtMs) >= 2400L) {
                 finishTelebirrCbeAfterCancel(rootNode, telebirrCbeResolvedName);
             }
             return;
@@ -1501,13 +1504,14 @@ public class UssdAccessibilityService extends AccessibilityService {
         boolean hasEditable = hasEditableNode(rootNode);
         String parsedName = parseTelebirrCbeAccountName(fullText);
         if (parsedName != null && !parsedName.isEmpty()) {
+            telebirrCbeConfirmSeenAtMs = 0L;
             telebirrCbeResolvedName = parsedName;
             if (hasEditable) {
                 String cancelOpt = extractMenuOptionNumber(fullText, "(?:ለመሰረዝ|ሰርዝ|Cancel)", "0");
                 telebirrCbeCancelSent = true;
                 telebirrCbeCancelSentAtMs = now;
                 mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
-                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 4500L);
+                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 3500L);
                 sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
             } else {
                 finishTelebirrCbeAfterCancel(rootNode, parsedName);
@@ -1561,13 +1565,41 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         boolean isConfirmScreen = fullText.contains("የአካውንቱ ባለቤት")
+            || fullText.contains("የአካውንቱባለቤት")
+            || fullText.contains("የአካውንት ባለቤት")
+            || fullText.contains("የባንክ አካውንት ባለቤት")
+            || fullText.contains("ባለቤት ስም")
+            || fullText.contains("የአካውንት ስም")
+            || fullText.contains("የተቀባዩ ስም")
+            || fullText.contains("የተቀባዩ ሙሉ ስም")
             || fullText.contains("ያረጋግጡ")
             || fullText.contains("1.አዎ")
             || fullText.contains("1. አዎ")
-            || lowerText.contains("please confirm");
+            || fullText.contains("0.ለመሰረዝ")
+            || fullText.contains("0. ለመሰረዝ")
+            || lowerText.contains("please confirm")
+            || lowerText.contains("account holder")
+            || lowerText.contains("account name")
+            || lowerText.contains("receiver name")
+            || lowerText.contains("receiver's name")
+            || lowerText.contains("beneficiary");
         if (isConfirmScreen) {
+            if (telebirrCbeConfirmSeenAtMs == 0L) {
+                telebirrCbeConfirmSeenAtMs = now;
+            }
+            if ((now - telebirrCbeConfirmSeenAtMs) >= 4500L) {
+                String snippet = fullText.replaceAll("\\s+", " ").trim();
+                if (snippet.length() > 140) {
+                    snippet = snippet.substring(0, 140);
+                }
+                cancelLocalUssdSession("Could not parse *127# receiver name: " + snippet);
+                return;
+            }
+            mainHandler.removeCallbacks(telebirrRecheckRunnable);
+            mainHandler.postDelayed(telebirrRecheckRunnable, 600L);
             return;
         }
+        telebirrCbeConfirmSeenAtMs = 0L;
 
         int stage = 0;
         String reply = "";
@@ -1600,7 +1632,14 @@ public class UssdAccessibilityService extends AccessibilityService {
         );
 
         // Stage 5: Account number prompt (e.g., "የባንክ አካውንት ቁጥርዎን ያስገቡ")
-        if (!hasNumberedMenu && (
+        boolean looksLikeNameOrAmountPrompt = isConfirmScreen
+            || fullText.contains("ባለቤት")
+            || fullText.contains("ስም")
+            || lowerText.contains("account name")
+            || lowerText.contains("holder")
+            || lowerText.contains("receiver")
+            || lowerText.contains("beneficiary");
+        if (!hasNumberedMenu && !looksLikeNameOrAmountPrompt && (
             fullText.contains("የባንክ አካውንት")
                 || fullText.contains("አካውንት ቁጥርዎን")
                 || fullText.contains("አካውንት ቁጥር")
@@ -1662,16 +1701,147 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
     }
 
-    public static String parseTelebirrCbeAccountName(String text) {
+    private static String normalizeTelebirrUssdText(String text) {
         if (text == null) return "";
-        Matcher m = Pattern.compile(
-            "(?is)(?:የአካውንቱ\\s*ባለቤት\\s*ስም|የአካውንት\\s*ባለቤት\\s*ስም|የሂሳብ\\s*ባለቤት\\s*ስም|የሒሳብ\\s*ባለቤት\\s*ስም|Account\\s*Holder(?:\\s*Name)?)\\s*[:\\-–—\\s]+([A-Za-z\\u1200-\\u137F][A-Za-z\\u1200-\\u137F\\s.'&/-]{1,120}?)(?=\\s*(?:ያረጋግጡ|1\\s*[.):\\-]?\\s*(?:አዎ|yes|ok|confirm|continue|ቀጥል|እሺ)|0\\s*[.):\\-]?\\s*(?:ለመሰረዝ|ሰርዝ|አቋርጥ|cancel)|Account\\s*(?:Number|No\\.?)|Bank\\s*Account|Amount|Enter|Fee|Service|Charge|Commission|Total|Transfer|Please\\s*confirm|Cancel|Send|OK|ላክ|ይቅር|የባንክ|የሂሳብ|የሒሳብ|አካውንት|ስልክ|ቁጥር|መጠን|ብር|$))"
+        return text
+            .replace('\u00A0', ' ')
+            .replace('\u1361', ' ')
+            .replace('\u1365', ':')
+            .replace('\u1366', ':')
+            .replace('\uFF1A', ':')
+            .replace('\u2236', ':')
+            .replaceAll("[\\u200B-\\u200F\\u2060\\uFEFF]", "");
+    }
+
+    private static String cleanTelebirrNameCandidate(String raw) {
+        if (raw == null) return "";
+        String s = normalizeTelebirrUssdText(raw)
+            .replaceAll("(?is)(?:^|\\s)(?:እባክዎ|ያረጋግጡ|እርግጠኛ(?:\\s*ነዎት)?|ነዎት|ይላኩ|ለ?መላክ|ለ?ማውጣት|ለ?መሰረዝ|ለ?መቀጠል|ያስገቡ|የሚላከው|የሚላክ|መጠን|ብር|ቁጥር|ፒን|ሚስጥር|1\\s*[.):\\-]?\\s*(?:አዎ|yes|ok|confirm|continue|ቀጥል|እሺ)|0\\s*[.):\\-]?\\s*(?:ለመሰረዝ|ሰርዝ|አቋርጥ|cancel|abort|no|አይ)|cancel|send|reply|ok|confirm|please\\s*confirm|enter\\s*amount|account\\s*(?:number|no\\.?)|bank\\s*account|amount)(?:[\\s:.,;\\-]|$).*$", "")
+            .replaceAll("\\s+", " ")
+            .replaceAll("^[\\s.:,;\\-–—_•*·()\\[\\]{}?!\\u1361-\\u1368]+|[\\s.:,;\\-–—_•*·()\\[\\]{}?!\\u1361-\\u1368]+$", "")
+            .trim();
+        return sanitizeAccountNamePrefix(s);
+    }
+
+    public static String parseTelebirrCbeAccountName(String rawText) {
+        if (rawText == null) return "";
+        String text = normalizeTelebirrUssdText(rawText);
+
+        // Pass 1: Match Telebirr receiver name label (with optional spaces & repeated colons/dashes)
+        Pattern inlineStopPattern = Pattern.compile(
+            "(?is)(?:^|\\s)(?:እባክዎ|ያረጋግጡ|እርግጠኛ(?:\\s*ነዎት)?|ነዎት|ለመሰረዝ|ያስገቡ|ይላኩ|የሚላከው|የሚላክ|መጠን|ብር|ቁጥር|ፒን|ሚስጥር|1\\s*[.):\\-]?\\s*(?:አዎ|yes|ok|confirm)|0\\s*[.):\\-]?\\s*(?:ለመሰረዝ|ሰርዝ|cancel)|please\\s*confirm|enter\\s*amount|account\\s*(?:number|no\\.?)|bank\\s*account|የባንክ|የሂሳብ|የሒሳብ|የአካውንት|አካውንት|amount)(?:[\\s:.,;\\-]|$).*$"
+        );
+        Matcher m1 = Pattern.compile(
+            "(?is)(?:የባንክ\\s*አካውንት\\s*ባለቤት(?:\\s*ስም)?|የአካውንቱ\\s*ባለቤት(?:\\s*ስም)?|የአካውንት\\s*ባለቤት(?:\\s*ስም)?|የባለቤቱ?\\s*ስም|የሂሳቡ?\\s*ባለቤት(?:\\s*ስም)?|የሒሳቡ?\\s*ባለቤት(?:\\s*ስም)?|የተቀባዩ?\\s*(?:ሙሉ\\s*)?ስም|የአካውንት\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|ሙሉ\\s*ስም|Account\\s*Holder(?:\\s*Name)?|Account\\s*Name|Receiver(?:'s)?\\s*Name|Beneficiary(?:\\s*Name)?)\\s*[:\\-–—_•*·\\s]+([^\\r\\n]+(?:\\r?\\n[^\\r\\n]+){0,2})"
         ).matcher(text);
-        if (m.find()) {
-            String g = sanitizeAccountNamePrefix(m.group(1));
+        if (m1.find()) {
+            String block = m1.group(1);
+            if (block != null) {
+                // Stop before confirm/menu lines while keeping wrapped multi-line name parts and inline prefixes
+                StringBuilder collected = new StringBuilder();
+                String[] lines = block.split("\\r?\\n");
+                for (String ln : lines) {
+                    String t = ln != null ? ln.trim() : "";
+                    if (t.isEmpty()) continue;
+                    String tl = t.toLowerCase(Locale.US);
+                    if (t.matches("^\\s*\\d{1,2}\\s*[.):\\-].*$")
+                        || tl.equals("cancel")
+                        || tl.equals("send")
+                        || tl.equals("reply")
+                        || tl.equals("ok")) {
+                        break;
+                    }
+                    Matcher stopM = inlineStopPattern.matcher(t);
+                    boolean hitStop = stopM.find();
+                    if (hitStop) {
+                        t = t.substring(0, stopM.start()).trim();
+                    }
+                    if (t.matches("^[:\\-–—_•*·\\s]+$")) {
+                        if (hitStop) break;
+                        continue;
+                    }
+                    t = t.replaceAll("^[:\\-–—_•*·\\s]+", "").trim();
+                    if (!t.isEmpty()) {
+                        collected.append(t).append(" ");
+                    }
+                    if (hitStop) break;
+                }
+                String g = cleanTelebirrNameCandidate(collected.toString());
+                if (g.length() >= 2) {
+                    return g;
+                }
+            }
+        }
+
+        // Pass 2: Line-scanner fallback for Telebirr confirm screens ("ያረጋግጡ" / "1.አዎ" / "0.ለመሰረዝ")
+        boolean hasConfirmCue = text.contains("ያረጋግጡ")
+            || text.contains("0.ለመሰረዝ")
+            || text.contains("0. ለመሰረዝ")
+            || (text.contains("1.አዎ") && text.contains("ለመሰረዝ"));
+        if (hasConfirmCue) {
+            String[] lines = text.split("\\r?\\n");
+            boolean sawLabelOrColon = false;
+            StringBuilder collected = new StringBuilder();
+            for (String ln : lines) {
+                String t = ln != null ? ln.trim() : "";
+                if (t.isEmpty()) continue;
+                String tl = t.toLowerCase(Locale.US);
+                if (t.matches("^\\s*[01]\\s*[.):\\-].*$")
+                    || tl.equals("cancel")
+                    || tl.equals("send")
+                    || tl.equals("reply")
+                    || tl.equals("ok")) {
+                    if (collected.length() > 0) break;
+                    continue;
+                }
+                if (!sawLabelOrColon && (t.contains("ባለቤት") || t.contains("ስም") || tl.contains("holder") || tl.contains("account name") || tl.contains("receiver name") || tl.contains("beneficiary"))) {
+                    sawLabelOrColon = true;
+                    int lastSep = Math.max(t.lastIndexOf(':'), t.lastIndexOf('-'));
+                    String after = "";
+                    if (lastSep >= 0 && lastSep + 1 < t.length()) {
+                        after = t.substring(lastSep + 1).replaceAll("^[:\\-–—_•*·\\s]+", "").trim();
+                    } else {
+                        Matcher lblEnd = Pattern.compile("(?i)(?:ባለቤት\\s*ስም|ስም|ባለቤት|account\\s*name|receiver(?:'s)?\\s*name|holder(?:\\s*name)?|beneficiary(?:\\s*name)?)\\s+(.+)$").matcher(t);
+                        if (lblEnd.find() && lblEnd.group(1) != null) {
+                            after = lblEnd.group(1).replaceAll("^[:\\-–—_•*·\\s]+", "").trim();
+                        }
+                    }
+                    if (!after.isEmpty()) {
+                        Matcher afterStop = inlineStopPattern.matcher(after);
+                        boolean hitStop = afterStop.find();
+                        if (hitStop) {
+                            after = after.substring(0, afterStop.start()).trim();
+                        }
+                        if (!after.isEmpty()) {
+                            collected.append(after).append(" ");
+                        }
+                        if (hitStop && collected.length() > 0) break;
+                    }
+                    continue;
+                }
+                if (sawLabelOrColon) {
+                    Matcher stopM = inlineStopPattern.matcher(t);
+                    boolean hitStop = stopM.find();
+                    String workLine = hitStop ? t.substring(0, stopM.start()).trim() : t;
+                    if (!workLine.isEmpty() && !workLine.matches("^[:\\-–—_•*·\\s]+$")) {
+                        String cleanedLine = workLine.replaceAll("^[:\\-–—_•*·\\s]+", "").trim();
+                        if (!cleanedLine.isEmpty()) {
+                            collected.append(cleanedLine).append(" ");
+                        }
+                    }
+                    if (hitStop && collected.length() > 0) break;
+                }
+            }
+            String g = cleanTelebirrNameCandidate(collected.toString());
             if (g.length() >= 2) {
                 return g;
             }
+        }
+
+        // Pass 3: Fall back to core *847#/*733# name parser without recursion
+        String coreFallback = parseAccountNameCore(text);
+        if (coreFallback != null && !coreFallback.isEmpty()) {
+            return coreFallback;
         }
         return "";
     }
@@ -3886,9 +4056,9 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     private static String sanitizeAccountNamePrefix(String raw) {
         if (raw == null) return "";
-        String cleaned = raw
+        String cleaned = normalizeTelebirrUssdText(raw)
             .replaceAll("\\b99\\s*(?:ቀጣይ(?:\\s*ገጽ)?|Next(?:\\s*Page)?).*$", "")
-            .replaceAll("(?is)(?:^|\\s)(?:ይላኩ|ለ?መላክ|ለ?ማውጣት|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\\s*ነዎት)?|1\\s*[.):\\-]?\\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:cancel|abort|no|ሰርዝ|አቋርጥ|አይ))(?:\\s|$).*$", "")
+            .replaceAll("(?is)(?:^|\\s)(?:እባክዎ|ይላኩ|ለ?መላክ|ለ?ማውጣት|ለ?መሰረዝ|ያረጋግጡ|ያስገቡ|እርግጠኛ(?:\\s*ነዎት)?|ነዎት|1\\s*[.):\\-]?\\s*(?:ok|yes|confirm|continue|ቀጥል|አዎ|እሺ)|0\\s*[.):\\-]?\\s*(?:cancel|abort|no|ሰርዝ|ለመሰረዝ|አቋርጥ|አይ))(?:[\\s:.,;\\-]|$).*$", "")
             .replaceAll("\\s+", " ")
             .trim();
         if (cleaned.isEmpty()) return "";
@@ -3896,7 +4066,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             "^(?i)(?:የኢትዮጵያ\\s*ንግድ\\s*ባንክ\\s*(?:ወደ|ለ)?|Commercial\\s*Bank\\s*of\\s*Ethiopia\\s*(?:to|for)?|CBE\\s*Birr\\s*(?:to|ወደ|ለ)?|CBEBirr\\s*(?:to|ወደ|ለ)?|CBE\\s*(?:to|ወደ|ለ)|ወደ|ለ|To|For)\\s*[:\\-–—]?\\s*",
             ""
         ).trim();
-        cleaned = cleaned.replaceAll("^[\\s.:,;\\-–—()?!]+|[\\s.:,;\\-–—()?!]+$", "").trim();
+        cleaned = cleaned.replaceAll("^[\\s.:,;\\-–—_()?!\\u1361-\\u1368]+|[\\s.:,;\\-–—_()?!\\u1361-\\u1368]+$", "").trim();
         if (isInvalidUssdReceiverName(cleaned)) {
             return "";
         }
@@ -3905,10 +4075,11 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     public static String parseAccountName(String text) {
         if (text == null) return "";
-        String telebirrCbeName = parseTelebirrCbeAccountName(text);
-        if (telebirrCbeName != null && !telebirrCbeName.isEmpty()) {
-            return telebirrCbeName;
-        }
+        return parseAccountNameCore(text);
+    }
+
+    private static String parseAccountNameCore(String text) {
+        if (text == null) return "";
         Matcher m1 = Pattern.compile(
             "(?is)(?:To\\s*Account\\s*Name|Account\\s*(?:Name|Holder(?:\\s*Name)?)|Holder(?:'s)?\\s*Name|Receiver(?:'s)?\\s*Name|Recipient(?:'s)?\\s*Name|Customer\\s*Name|Beneficiary(?:\\s*Name)?|Owner(?:'s)?\\s*Name|Full\\s*Name|(?<=^|\\r?\\n|\\s)Name|(?<=^|\\r?\\n|\\s)Receiver|የአካውንቱ\\s*ባለቤት(?:\\s*ስም)?|የሂሳብ\\s*ባለቤት(?:\\s*ስም)?|የሒሳብ\\s*ባለቤት(?:\\s*ስም)?|የባለቤቱ?\\s*ስም|የተቀባዩ?\\s*ስም|የደንበኛ\\s*ስም|የሂሳብ\\s*ስም|የሒሳብ\\s*ስም|የአካውንት\\s*ስም|ስም|ተቀባይ)(?:\\s*[:\\-]\\s*|\\s+(?=[A-Za-z\\u1200-\\u137F]))([A-Za-z\\u1200-\\u137F\\s.'&/-]+?)(?=\\s*(?:\\r?\\n|Bank\\s*Account|Account(?:\\s*(?:Number|No\\.?)|\\s*[:\\-])|AccountNo|Acc\\.?\\s*No\\.?|Bank\\s*[:\\-]|Branch\\s*[:\\-]|Mobile\\s*(?:No\\.?|Number)|Phone\\s*(?:Number|No\\.?)|Enter|Amount|Deposit|Transfer|Send|Fee|Service|Charge|Commission|Total|Cancel|1\\s*[.):\\-]?\\s*OK|0\\s*[.):\\-]?\\s*Cancel|1\\s*[.):\\-]?\\s*ቀጥል|0\\s*[.):\\-]?\\s*አቋርጥ|1\\s*[.):\\-]?\\s*አዎ|0\\s*[.):\\-]?\\s*ሰርዝ|ቀጥል|አቋርጥ|ላክ|ይቅር|የሂሳብ|የሒሳብ|ስልክ|ቁጥር|መጠን|ብር|የአገልግሎት|ክፍያ|ጠቅላላ|$))"
         ).matcher(text);
