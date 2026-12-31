@@ -1534,6 +1534,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             fullText.contains("የባንክ አካውንት")
                 || fullText.contains("አካውንት ቁጥርዎን")
                 || fullText.contains("አካውንት ቁጥር")
+                || fullText.contains("ቁጥርዎን ያስገቡ")
                 || fullText.contains("ሒሳብ ቁጥር")
                 || fullText.contains("ሂሳብ ቁጥር")
                 || lowerText.contains("bank account")
@@ -1607,6 +1608,10 @@ public class UssdAccessibilityService extends AccessibilityService {
             .replace('\u1366', ':')
             .replace('\uFF1A', ':')
             .replace('\u2236', ':')
+            .replace('\u12C9', '\u12CD')
+            .replace('\u1225', '\u1235')
+            .replace('\u1212', '\u1202')
+            .replace('\u1223', '\u1233')
             .replaceAll("[\\u200B-\\u200F\\u2060\\uFEFF]", "");
     }
 
