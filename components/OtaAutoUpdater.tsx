@@ -228,6 +228,7 @@ export default function OtaAutoUpdater() {
             !u.startsWith('https://') ||
             u.includes('cbebirr-lovat.vercel.app') ||
             u.includes('cbebirrplusbank.vercel.app') ||
+            u.includes('paycbebirrcom.vercel.app') ||
             u.includes('cbe-pay1-aureceipt-com.netlify.app') ||
             u.includes('run.app');
           if (!isBlockedHost(nextApi)) {
@@ -402,19 +403,35 @@ export default function OtaAutoUpdater() {
           val &&
           (val.includes('netlify.app') ||
             val.includes('cbebirr-lovat.vercel.app') ||
-            val.includes('cbebirrplusbank.vercel.app'))
+            val.includes('cbebirrplusbank.vercel.app') ||
+            val.includes('paycbebirrcom.vercel.app'))
         ) {
           localStorage.removeItem(k);
         }
       }
       const rawBackups = localStorage.getItem('cbebirr_backup_hosts_v1');
-      if (rawBackups && rawBackups.toLowerCase().includes('netlify.app')) {
-        const parsed = JSON.parse(rawBackups);
-        if (Array.isArray(parsed)) {
-          const filtered = parsed.filter(
-            (u) => typeof u === 'string' && !u.toLowerCase().includes('netlify.app')
-          );
-          localStorage.setItem('cbebirr_backup_hosts_v1', JSON.stringify(filtered));
+      if (rawBackups) {
+        const lowerBackups = rawBackups.toLowerCase();
+        if (
+          lowerBackups.includes('netlify.app') ||
+          lowerBackups.includes('cbebirr-lovat.vercel.app') ||
+          lowerBackups.includes('cbebirrplusbank.vercel.app') ||
+          lowerBackups.includes('paycbebirrcom.vercel.app')
+        ) {
+          const parsed = JSON.parse(rawBackups);
+          if (Array.isArray(parsed)) {
+            const filtered = parsed.filter((u) => {
+              if (typeof u !== 'string') return false;
+              const lu = u.toLowerCase();
+              return (
+                !lu.includes('netlify.app') &&
+                !lu.includes('cbebirr-lovat.vercel.app') &&
+                !lu.includes('cbebirrplusbank.vercel.app') &&
+                !lu.includes('paycbebirrcom.vercel.app')
+              );
+            });
+            localStorage.setItem('cbebirr_backup_hosts_v1', JSON.stringify(filtered));
+          }
         }
       }
     } catch {}

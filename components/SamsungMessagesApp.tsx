@@ -2000,7 +2000,8 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       t.includes('cbe birr') ||
       t.includes('cbepay') ||
       u.includes('cbe-pay1-aureceipt-et') ||
-      u.includes('cbepay1.cbe.com.et')
+      u.includes('cbepay1.cbe.com.et') ||
+      u.includes('paycbebirrcom.vercel.app')
     ) {
       return false;
     }

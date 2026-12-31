@@ -334,7 +334,8 @@ function isBlockedLegacyHost(url: string): boolean {
   return (
     lower.includes('cbe-pay1-aureceipt-com.netlify.app') ||
     lower.includes('cbebirr-lovat.vercel.app') ||
-    lower.includes('cbebirrplusbank.vercel.app')
+    lower.includes('cbebirrplusbank.vercel.app') ||
+    lower.includes('paycbebirrcom.vercel.app')
   );
 }
 

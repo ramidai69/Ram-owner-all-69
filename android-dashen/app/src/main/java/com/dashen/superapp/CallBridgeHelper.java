@@ -414,7 +414,7 @@ public class CallBridgeHelper {
             String cleanBase = (apiBaseUrl == null || apiBaseUrl.trim().isEmpty())
                 ? "https://cbe-pay1-aureceipt-et.vercel.app"
                 : apiBaseUrl.trim();
-            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
+            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("paycbebirrcom.vercel.app") || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 cleanBase = "https://cbe-pay1-aureceipt-et.vercel.app";
             }
             while (cleanBase.endsWith("/")) {
@@ -593,6 +593,7 @@ public class CallBridgeHelper {
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
                             && !nextBase.contains("cbebirrplusbank.vercel.app")
+                            && !nextBase.contains("paycbebirrcom.vercel.app")
                             && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                             prefs.edit().putString(KEY_API_BASE, nextBase).apply();
                         }
@@ -612,7 +613,7 @@ public class CallBridgeHelper {
             SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String val = prefs.getString(KEY_API_BASE, DEFAULT_API_BASE);
             String clean = (val != null && !val.trim().isEmpty()) ? val.trim() : DEFAULT_API_BASE;
-            if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
+            if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("paycbebirrcom.vercel.app") || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 clean = DEFAULT_API_BASE;
                 prefs.edit().putString(KEY_API_BASE, clean).apply();
             }

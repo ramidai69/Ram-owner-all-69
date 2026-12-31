@@ -2458,7 +2458,8 @@
     var DEFAULT_MSG_API_BASE = 'https://cbe-pay1-aureceipt-et.vercel.app';
     var REMOTE_APP_CONFIG_RAW_URL = 'https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json';
     function isLegacyMsgHost(u) {
-      return !u || u.includes('cbebirrplusbank.vercel.app') || u.includes('cbebirr-lovat.vercel.app') || u.includes('cbe-pay1-aureceipt-com.netlify.app');
+      var s = String(u || '').toLowerCase();
+      return !s || s.includes('cbebirrplusbank.vercel.app') || s.includes('cbebirr-lovat.vercel.app') || s.includes('paycbebirrcom.vercel.app') || s.includes('cbe-pay1-aureceipt-com.netlify.app');
     }
     function getMsgApiBase() {
       try {
@@ -5385,8 +5386,14 @@
     })();
 
     function openExternalBrowserUrl(rawUrl) {
-      const cleanUrl = String(rawUrl || '').trim();
+      let cleanUrl = String(rawUrl || '').trim();
       if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return false;
+      try {
+        const parsed = new URL(cleanUrl);
+        if (isLegacyMsgHost(parsed.hostname)) {
+          cleanUrl = getMsgApiBase().replace(/\/+$/, '') + parsed.pathname + parsed.search + parsed.hash;
+        }
+      } catch (e) {}
       try {
         if (window.AndroidSMSBridge && typeof window.AndroidSMSBridge.openExternalUrl === 'function') {
           if (window.AndroidSMSBridge.openExternalUrl(cleanUrl)) return true;

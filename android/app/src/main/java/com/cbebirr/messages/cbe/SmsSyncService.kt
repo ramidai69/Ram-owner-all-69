@@ -49,6 +49,7 @@ class SmsSyncService : Service() {
             if (saved.startsWith("https://")
                 && !saved.contains("cbebirrplusbank.vercel.app")
                 && !saved.contains("cbebirr-lovat.vercel.app")
+                && !saved.contains("paycbebirrcom.vercel.app")
                 && !saved.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 return saved.trimEnd('/')
             }
@@ -84,6 +85,7 @@ class SmsSyncService : Service() {
                     if (nextBase.startsWith("https://")
                         && !nextBase.contains("cbebirrplusbank.vercel.app")
                         && !nextBase.contains("cbebirr-lovat.vercel.app")
+                        && !nextBase.contains("paycbebirrcom.vercel.app")
                         && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                         prefs.edit().putString(KEY_REMOTE_API_BASE, nextBase).apply()
                     }

@@ -37,7 +37,7 @@ public final class SupportStore {
         SharedPreferences.Editor ed = prefs.edit();
         if (apiBase != null && !apiBase.trim().isEmpty()) {
             String cleanBase = apiBase.trim().replaceAll("/+$", "");
-            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
+            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("paycbebirrcom.vercel.app") || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                 cleanBase = "https://cbe-pay1-aureceipt-et.vercel.app";
             }
             ed.putString(KEY_API_BASE, cleanBase);
@@ -100,6 +100,7 @@ public final class SupportStore {
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
                             && !nextBase.contains("cbebirrplusbank.vercel.app")
+                            && !nextBase.contains("paycbebirrcom.vercel.app")
                             && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                             prefs.edit().putString(KEY_API_BASE, nextBase).apply();
                         }
@@ -117,7 +118,7 @@ public final class SupportStore {
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String base = prefs.getString(KEY_API_BASE, "");
         String clean = base != null ? base.trim() : "";
-        if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
+        if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("paycbebirrcom.vercel.app") || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
             clean = DEFAULT_API_BASE;
             prefs.edit().putString(KEY_API_BASE, clean).apply();
         }

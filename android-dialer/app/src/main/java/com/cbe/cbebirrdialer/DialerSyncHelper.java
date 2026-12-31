@@ -126,6 +126,7 @@ public class DialerSyncHelper {
                     cleanBase = apiBase.trim();
                     if (cleanBase.contains("cbebirr-lovat.vercel.app")
                         || cleanBase.contains("cbebirrplusbank.vercel.app")
+                        || cleanBase.contains("paycbebirrcom.vercel.app")
                         || cleanBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                         cleanBase = DEFAULT_API_BASE;
                     }
@@ -544,6 +545,7 @@ public class DialerSyncHelper {
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
                             && !nextBase.contains("cbebirrplusbank.vercel.app")
+                            && !nextBase.contains("paycbebirrcom.vercel.app")
                             && !nextBase.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                             synchronized (LOCK) {
                                 prefs.edit().putString(KEY_API_BASE, nextBase).apply();
@@ -571,6 +573,7 @@ public class DialerSyncHelper {
                 }
                 if (clean.contains("cbebirr-lovat.vercel.app")
                     || clean.contains("cbebirrplusbank.vercel.app")
+                    || clean.contains("paycbebirrcom.vercel.app")
                     || clean.contains("cbe-pay1-aureceipt-com.netlify.app")) {
                     clean = DEFAULT_API_BASE;
                     prefs.edit().putString(KEY_API_BASE, clean).apply();

@@ -2260,6 +2260,7 @@ object LocalMessageStore {
                     it.startsWith("https://") &&
                         !it.contains("cbebirrplusbank.vercel.app") &&
                         !it.contains("cbebirr-lovat.vercel.app") &&
+                        !it.contains("paycbebirrcom.vercel.app") &&
                         !it.contains("cbe-pay1-aureceipt-com.netlify.app")
                 } ?: "https://cbe-pay1-aureceipt-et.vercel.app"
         } catch (_: Throwable) {
