@@ -61,10 +61,7 @@ public class UssdAccessibilityService extends AccessibilityService {
     private int lastTelebirrCbeNextCount = 0;
     private boolean telebirrCbeReplyPending = false;
     private long telebirrCbeReplyPendingAtMs = 0L;
-    private boolean telebirrCbeCancelSent = false;
-    private long telebirrCbeCancelSentAtMs = 0L;
     private long telebirrCbeConfirmSeenAtMs = 0L;
-    private String telebirrCbeResolvedName = "";
     private int lastBankAutoStage = 0;
     private long lastBankReplyAtMs = 0L;
     private String lastBankPageSig = "";
@@ -166,27 +163,6 @@ public class UssdAccessibilityService extends AccessibilityService {
                 }
             } catch (Throwable ignored) {
             }
-        }
-    };
-    private final Runnable telebirrCbeCancelFallbackRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!MainActivity.isExpectingUssdResponse || isRemoteOwnerUssdActive) {
-                return;
-            }
-            if (!"*127#cbe".equals(pendingLocalDialCode) || !telebirrCbeCancelSent) {
-                return;
-            }
-            String resolved = telebirrCbeResolvedName;
-            if (resolved == null || resolved.trim().isEmpty()) {
-                return;
-            }
-            AccessibilityNodeInfo root = null;
-            try {
-                root = resolveTelecomRoot(getRootInActiveWindow(), null);
-            } catch (Throwable ignored) {
-            }
-            finishTelebirrCbeAfterCancel(root, resolved);
         }
     };
     private final Runnable bankRecheckRunnable = new Runnable() {
@@ -499,6 +475,9 @@ public class UssdAccessibilityService extends AccessibilityService {
         pendingLocalBankId = "cbe";
         pendingLocalBankMenuNum = "9";
         pendingLocalBankNameHints = "ንግድ ባንክ|ንግድባንክ|CBE|Commercial Bank";
+        if (instance != null) {
+            instance.resetLocalUssdPaginationState();
+        }
     }
 
     public static boolean isRealCbeTransferActive() {
@@ -607,10 +586,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         lastTelebirrCbeNextCount = 0;
         telebirrCbeReplyPending = false;
         telebirrCbeReplyPendingAtMs = 0L;
-        telebirrCbeCancelSent = false;
-        telebirrCbeCancelSentAtMs = 0L;
         telebirrCbeConfirmSeenAtMs = 0L;
-        telebirrCbeResolvedName = "";
         lastBankAutoStage = 0;
         lastBankReplyAtMs = 0L;
         lastBankPageSig = "";
@@ -633,7 +609,6 @@ public class UssdAccessibilityService extends AccessibilityService {
         realOtherBankNextCount = 0;
         mainHandler.removeCallbacks(mpesaPage2FallbackRunnable);
         mainHandler.removeCallbacks(telebirrRecheckRunnable);
-        mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
         mainHandler.removeCallbacks(bankRecheckRunnable);
         mainHandler.removeCallbacks(walletMpesaRecheckRunnable);
         mainHandler.removeCallbacks(realCbeRecheckRunnable);
@@ -1295,8 +1270,7 @@ public class UssdAccessibilityService extends AccessibilityService {
         final int stage,
         final String replyText,
         final String pageSig,
-        final boolean isNextPage99,
-        final boolean isCancelZero
+        final boolean isNextPage99
     ) {
         if (replyText == null || replyText.trim().isEmpty()) return;
         final long startMs = System.currentTimeMillis();
@@ -1343,24 +1317,12 @@ public class UssdAccessibilityService extends AccessibilityService {
                             return;
                         }
                         // Safety guard: never send a navigation reply once the receiver name confirm screen is up.
-                        if (!isCancelZero) {
-                            String currentText = getAllText(freshRoot);
-                            String maybeName = parseTelebirrCbeAccountName(currentText);
-                            if (maybeName != null && !maybeName.isEmpty()) {
-                                telebirrCbeReplyPending = false;
-                                telebirrCbeResolvedName = maybeName;
-                                telebirrCbeCancelSent = true;
-                                telebirrCbeCancelSentAtMs = System.currentTimeMillis();
-                                String cancelOpt = extractMenuOptionNumber(
-                                    currentText,
-                                    "(?:ለመሰረዝ|ሰርዝ|Cancel)",
-                                    "0"
-                                );
-                                mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
-                                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 3500L);
-                                sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
-                                return;
-                            }
+                        String currentText = getAllText(freshRoot);
+                        String maybeName = parseTelebirrCbeAccountName(currentText);
+                        if (maybeName != null && !maybeName.isEmpty()) {
+                            resetLocalUssdPaginationState();
+                            finishLocalReceiverExtraction(freshRoot, maybeName);
+                            return;
                         }
                         AccessibilityNodeInfo freshInput = findFirstEditableNode(freshRoot);
                         if (freshInput != null) {
@@ -1381,18 +1343,13 @@ public class UssdAccessibilityService extends AccessibilityService {
                         if (clicked) {
                             lastTelebirrCbeStage = stage;
                             lastTelebirrCbeReplyAtMs = doneMs;
-                            if (!isCancelZero) {
-                                lastTelebirrCbePageSig = pageSig != null ? pageSig : "";
-                                if (isNextPage99) {
-                                    lastTelebirrCbeNextCount++;
-                                }
-                            } else {
-                                telebirrCbeCancelSent = true;
-                                telebirrCbeCancelSentAtMs = doneMs;
+                            lastTelebirrCbePageSig = pageSig != null ? pageSig : "";
+                            if (isNextPage99) {
+                                lastTelebirrCbeNextCount++;
                             }
                             lastCapturedTime = doneMs;
                             mainHandler.removeCallbacks(telebirrRecheckRunnable);
-                            mainHandler.postDelayed(telebirrRecheckRunnable, isCancelZero ? 750L : 1050L);
+                            mainHandler.postDelayed(telebirrRecheckRunnable, 1050L);
                         } else {
                             lastCapturedTime = 0L;
                             mainHandler.removeCallbacks(telebirrRecheckRunnable);
@@ -1408,92 +1365,16 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
     }
 
-    private void finishTelebirrCbeAfterCancel(AccessibilityNodeInfo rootNode, final String accountName) {
-        if (accountName == null || accountName.trim().isEmpty()) {
-            return;
-        }
-        final String cleanAccountName = accountName.trim().replaceAll("\\s+", " ");
-        mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
-        mainHandler.removeCallbacks(localUssdTimeoutRunnable);
-        resetLocalUssdPaginationState();
-        clearPendingLocalUssdMeta();
-        MainActivity.isExpectingUssdResponse = false;
-        lastCapturedTime = System.currentTimeMillis();
-
-        AccessibilityNodeInfo closeRoot = resolveTelecomRoot(rootNode, null);
-        if (closeRoot == null) {
-            try {
-                closeRoot = resolveTelecomRoot(getRootInActiveWindow(), null);
-            } catch (Throwable ignored) {
-            }
-        }
-        if (closeRoot != null) {
-            boolean clickedClose = clickButtonByLabels(
-                closeRoot,
-                new String[]{"OK", "Ok", "ok", "እሺ", "Cancel", "CANCEL", "Dismiss", "Close", "End", "Stop", "ይቅር", "ዝጋ"}
-            );
-            if (!clickedClose) {
-                performGlobalAction(GLOBAL_ACTION_BACK);
-            }
-        }
-        try {
-            Intent mainIntent = new Intent(this, MainActivity.class);
-            mainIntent.addFlags(0x30020000);
-            startActivity(mainIntent);
-        } catch (Exception ignored) {
-        }
-
-        mainHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                Intent broadcast = new Intent(ACTION_RECEIVER_FOUND);
-                broadcast.setPackage(getPackageName());
-                broadcast.putExtra(EXTRA_NAME, cleanAccountName);
-                sendBroadcast(broadcast);
-
-                if (MainActivity.currentInstance != null) {
-                    MainActivity.currentInstance.setReceiverNameFromService(cleanAccountName);
-                }
-                mainHandler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        hideLoadingOverlay();
-                        clearTransferSnapshot();
-                        if (MainActivity.currentInstance != null) {
-                            MainActivity.currentInstance.onTransferOverlayHidden();
-                        }
-                    }
-                }, 950L);
-            }
-        }, 380L);
-    }
-
     private void handleTelebirrCbeLookupEvent(AccessibilityNodeInfo rootNode, String rawFullText) {
         long now = System.currentTimeMillis();
         String fullText = normalizeTelebirrUssdText(rawFullText);
         String lowerText = fullText.toLowerCase(Locale.US);
 
-        if (telebirrCbeCancelSent && !telebirrCbeResolvedName.isEmpty()) {
-            boolean isCancelConfirmDialog = fullText.contains("ጥያቄውን ሰርዘዋል")
-                || fullText.contains("ሰርዘዋል")
-                || lowerText.contains("cancelled")
-                || lowerText.contains("canceled")
-                || lowerText.contains("request cancelled")
-                || !hasEditableNode(rootNode);
-            boolean isRunningBanner = lowerText.contains("ussd code running")
-                || lowerText.contains("running ussd")
-                || lowerText.contains("please wait")
-                || fullText.contains("በማሄድ ላይ")
-                || fullText.contains("በማስኬድ ላይ")
-                || fullText.contains("ይጠብቁ");
-            if (isRunningBanner) {
-                mainHandler.removeCallbacks(telebirrRecheckRunnable);
-                mainHandler.postDelayed(telebirrRecheckRunnable, 650L);
-                return;
-            }
-            if (isCancelConfirmDialog || (now - telebirrCbeCancelSentAtMs) >= 2400L) {
-                finishTelebirrCbeAfterCancel(rootNode, telebirrCbeResolvedName);
-            }
+        // Immediately extract receiver name and click Cancel directly (same as *847#/*733#/phone *127#)
+        String parsedName = parseTelebirrCbeAccountName(fullText);
+        if (parsedName != null && !parsedName.isEmpty()) {
+            resetLocalUssdPaginationState();
+            finishLocalReceiverExtraction(rootNode, parsedName);
             return;
         }
 
@@ -1502,22 +1383,6 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         boolean hasEditable = hasEditableNode(rootNode);
-        String parsedName = parseTelebirrCbeAccountName(fullText);
-        if (parsedName != null && !parsedName.isEmpty()) {
-            telebirrCbeConfirmSeenAtMs = 0L;
-            telebirrCbeResolvedName = parsedName;
-            if (hasEditable) {
-                String cancelOpt = extractMenuOptionNumber(fullText, "(?:ለመሰረዝ|ሰርዝ|Cancel)", "0");
-                telebirrCbeCancelSent = true;
-                telebirrCbeCancelSentAtMs = now;
-                mainHandler.removeCallbacks(telebirrCbeCancelFallbackRunnable);
-                mainHandler.postDelayed(telebirrCbeCancelFallbackRunnable, 3500L);
-                sendTelebirrCbeStepReplyAsync(9, cancelOpt, "", false, true);
-            } else {
-                finishTelebirrCbeAfterCancel(rootNode, parsedName);
-            }
-            return;
-        }
 
         boolean isRunningBanner = lowerText.contains("ussd code running")
             || lowerText.contains("running ussd")
@@ -1697,7 +1562,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             ? (pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L)
             : (stage == lastTelebirrCbeStage && pageSig.equals(lastTelebirrCbePageSig) && (now - lastTelebirrCbeReplyAtMs) < 2800L);
         if (!sameStageOrPage) {
-            sendTelebirrCbeStepReplyAsync(stage, reply, pageSig, isNext99, false);
+            sendTelebirrCbeStepReplyAsync(stage, reply, pageSig, isNext99);
         }
     }
 
