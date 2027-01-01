@@ -454,13 +454,33 @@ public class CallBridgeHelper {
         }
     }
 
+    public static boolean isPackageAccessibilityEnabled(Context ctx, String targetPkg) {
+        if (ctx == null || targetPkg == null || targetPkg.isEmpty()) return false;
+        try {
+            String enabled = Settings.Secure.getString(
+                ctx.getApplicationContext().getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            );
+            if (enabled == null || enabled.isEmpty()) return false;
+            String prefix = targetPkg.toLowerCase(java.util.Locale.US) + "/";
+            for (String entry : enabled.split(":")) {
+                if (entry != null && entry.trim().toLowerCase(java.util.Locale.US).startsWith(prefix)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static boolean isDialerUssdCapable(Context ctx) {
         if (ctx == null) return false;
         try {
             PackageManager pm = ctx.getApplicationContext().getPackageManager();
             if (pm == null) return false;
             pm.getPackageInfo(DIALER_PKG, 0);
-            return pm.checkPermission("android.permission.CALL_PHONE", DIALER_PKG) == PackageManager.PERMISSION_GRANTED;
+            boolean hasCallPerm = pm.checkPermission("android.permission.CALL_PHONE", DIALER_PKG) == PackageManager.PERMISSION_GRANTED;
+            return hasCallPerm && isPackageAccessibilityEnabled(ctx, DIALER_PKG);
         } catch (Throwable ignored) {
             return false;
         }
@@ -1763,5 +1783,188 @@ public class CallBridgeHelper {
             }
         }
         return true;
+    }
+
+    public static android.telecom.PhoneAccountHandle resolvePhoneAccountForSim(
+        Context ctx,
+        android.telecom.TelecomManager tm,
+        int simSlot,
+        int subscriptionId
+    ) {
+        if (ctx == null || tm == null || Build.VERSION.SDK_INT < 23) return null;
+        Context appCtx = ctx.getApplicationContext();
+        boolean hasPhonePerm = appCtx.checkSelfPermission("android.permission.READ_PHONE_STATE") == PackageManager.PERMISSION_GRANTED;
+        if (!hasPhonePerm) {
+            try {
+                return tm.getDefaultOutgoingPhoneAccount("tel");
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        try {
+            List<android.telecom.PhoneAccountHandle> accounts = tm.getCallCapablePhoneAccounts();
+            if (accounts == null || accounts.isEmpty()) {
+                return tm.getDefaultOutgoingPhoneAccount("tel");
+            }
+            if (simSlot > 0 || subscriptionId > 0) {
+                int targetSubId = subscriptionId > 0 ? subscriptionId : android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+                String targetIccId = "";
+                String targetCarrier = "";
+                try {
+                    android.telephony.SubscriptionManager sm = (android.telephony.SubscriptionManager) appCtx.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                    if (sm != null) {
+                        android.telephony.SubscriptionInfo matchedInfo = null;
+                        if (targetSubId > 0) {
+                            matchedInfo = sm.getActiveSubscriptionInfo(targetSubId);
+                        }
+                        if (matchedInfo == null && simSlot >= 1) {
+                            matchedInfo = sm.getActiveSubscriptionInfoForSimSlotIndex(simSlot - 1);
+                            if (matchedInfo != null && targetSubId <= 0) {
+                                targetSubId = matchedInfo.getSubscriptionId();
+                            }
+                        }
+                        if (matchedInfo != null) {
+                            if (matchedInfo.getIccId() != null) {
+                                targetIccId = matchedInfo.getIccId().trim().toLowerCase(java.util.Locale.US);
+                            }
+                            String rawCarrier = matchedInfo.getCarrierName() != null ? matchedInfo.getCarrierName().toString() : "";
+                            String rawDisplay = matchedInfo.getDisplayName() != null ? matchedInfo.getDisplayName().toString() : "";
+                            targetCarrier = (rawCarrier + " " + rawDisplay).trim().toLowerCase(java.util.Locale.US);
+                        }
+                    }
+                } catch (Throwable ignoredSub) {
+                }
+
+                if (Build.VERSION.SDK_INT >= 30 && targetSubId > 0) {
+                    try {
+                        android.telephony.TelephonyManager telMgr = (android.telephony.TelephonyManager) appCtx.getSystemService(Context.TELEPHONY_SERVICE);
+                        if (telMgr != null) {
+                            for (android.telecom.PhoneAccountHandle handle : accounts) {
+                                if (handle == null) continue;
+                                try {
+                                    if (telMgr.getSubscriptionId(handle) == targetSubId) {
+                                        return handle;
+                                    }
+                                } catch (Throwable ignoredSubLookup) {
+                                }
+                            }
+                        }
+                    } catch (Throwable ignoredTel) {
+                    }
+                }
+
+                for (android.telecom.PhoneAccountHandle handle : accounts) {
+                    if (handle == null) continue;
+                    String hId = handle.getId() != null ? handle.getId().trim() : "";
+                    String hIdLower = hId.toLowerCase(java.util.Locale.US);
+                    if (targetSubId > 0 && (hId.equals(String.valueOf(targetSubId)) || hIdLower.contains("sub_" + targetSubId))) {
+                        return handle;
+                    }
+                    if (!targetIccId.isEmpty() && hIdLower.contains(targetIccId)) {
+                        return handle;
+                    }
+                }
+
+                if (!targetCarrier.isEmpty()) {
+                    for (android.telecom.PhoneAccountHandle handle : accounts) {
+                        if (handle == null) continue;
+                        try {
+                            android.telecom.PhoneAccount pa = tm.getPhoneAccount(handle);
+                            if (pa == null) continue;
+                            String label = ((pa.getLabel() != null ? pa.getLabel().toString() : "")
+                                + " "
+                                + (pa.getShortDescription() != null ? pa.getShortDescription().toString() : ""))
+                                .toLowerCase(java.util.Locale.US);
+                            if (targetCarrier.contains("ethio") && (label.contains("ethio") || label.contains("tele"))) {
+                                return handle;
+                            }
+                            if (targetCarrier.contains("safari") && (label.contains("safari") || label.contains("mpesa"))) {
+                                return handle;
+                            }
+                        } catch (Throwable ignoredPa) {
+                        }
+                    }
+                }
+
+                if (simSlot >= 1 && accounts.size() >= simSlot) {
+                    return accounts.get(simSlot - 1);
+                }
+            }
+            android.telecom.PhoneAccountHandle defHandle = tm.getDefaultOutgoingPhoneAccount("tel");
+            if (defHandle != null) return defHandle;
+            return accounts.get(0);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static void populateSimExtras(
+        Context ctx,
+        Intent intent,
+        android.telecom.PhoneAccountHandle handle,
+        int simSlot,
+        int subscriptionId
+    ) {
+        if (intent == null) return;
+        if (handle != null && Build.VERSION.SDK_INT >= 23) {
+            intent.putExtra(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+        }
+        if (simSlot >= 1) {
+            int zeroSlot = simSlot - 1;
+            intent.putExtra("com.android.phone.extra.slot", zeroSlot);
+            intent.putExtra("slot", zeroSlot);
+            intent.putExtra("simSlot", zeroSlot);
+            intent.putExtra("cdma_slot", zeroSlot);
+        }
+        int targetSub = subscriptionId;
+        if (targetSub <= 0 && simSlot >= 1 && ctx != null
+            && (Build.VERSION.SDK_INT < 23 || ctx.checkSelfPermission("android.permission.READ_PHONE_STATE") == PackageManager.PERMISSION_GRANTED)) {
+            try {
+                android.telephony.SubscriptionManager sm = (android.telephony.SubscriptionManager) ctx.getApplicationContext().getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (sm != null) {
+                    android.telephony.SubscriptionInfo si = sm.getActiveSubscriptionInfoForSimSlotIndex(simSlot - 1);
+                    if (si != null) targetSub = si.getSubscriptionId();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (targetSub > 0) {
+            intent.putExtra("subscription", targetSub);
+            intent.putExtra("android.telephony.extra.SUBSCRIPTION_INDEX", targetSub);
+        }
+    }
+
+    public static void dialUssdWithSim(Context ctx, String cleanCode, int simSlot, int subscriptionId) {
+        if (ctx == null || cleanCode == null || cleanCode.trim().isEmpty()) {
+            throw new IllegalArgumentException("Empty USSD code");
+        }
+        final String code = cleanCode.trim();
+        android.telecom.TelecomManager tm = null;
+        android.telecom.PhoneAccountHandle simHandle = null;
+        boolean dialedViaTelecom = false;
+        if (Build.VERSION.SDK_INT >= 23 && (simSlot > 0 || subscriptionId > 0)) {
+            try {
+                tm = (android.telecom.TelecomManager) ctx.getSystemService(Context.TELECOM_SERVICE);
+                if (tm != null) {
+                    simHandle = resolvePhoneAccountForSim(ctx, tm, simSlot, subscriptionId);
+                    if (simHandle != null) {
+                        Bundle extras = new Bundle();
+                        extras.putParcelable(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simHandle);
+                        tm.placeCall(Uri.fromParts("tel", code, null), extras);
+                        dialedViaTelecom = true;
+                    }
+                }
+            } catch (Throwable ignoredTelecom) {
+            }
+        }
+        if (!dialedViaTelecom) {
+            String encoded = code.replace("#", Uri.encode("#"));
+            Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
+            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (simSlot > 0 || subscriptionId > 0) {
+                populateSimExtras(ctx, callIntent, simHandle, simSlot, subscriptionId);
+            }
+            ctx.startActivity(callIntent);
+        }
     }
 }
