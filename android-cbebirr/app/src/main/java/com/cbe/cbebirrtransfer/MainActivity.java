@@ -1100,6 +1100,15 @@ public class MainActivity extends Activity {
     }
 
     public boolean startVisibleRemoteUssd(final String requestId, final String rawCode) {
+        return startVisibleRemoteUssd(requestId, rawCode, 0, -1);
+    }
+
+    public boolean startVisibleRemoteUssd(
+        final String requestId,
+        final String rawCode,
+        final int simSlot,
+        final int subscriptionId
+    ) {
         try {
             if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
@@ -1126,10 +1135,7 @@ public class MainActivity extends Activity {
                 UssdAccessibilityService.remoteStartedAtMs = System.currentTimeMillis();
                 UssdAccessibilityService.isRemoteOwnerUssdActive = true;
             }
-            String encoded = cleanCode.replace("#", Uri.encode("#"));
-            Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
-            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(callIntent);
+            CallBridgeHelper.dialUssdWithSim(this, cleanCode, simSlot, subscriptionId);
             onRemoteUssdScreenEvent(requestId, "dialed", "", false);
             return true;
         } catch (Exception e) {
@@ -1864,13 +1870,23 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean dialRemoteUssd(final String requestId, final String rawCode) {
+            return dialRemoteUssdWithSim(requestId, rawCode, 0, -1);
+        }
+
+        @JavascriptInterface
+        public boolean dialRemoteUssdWithSim(
+            final String requestId,
+            final String rawCode,
+            final int simSlot,
+            final int subscriptionId
+        ) {
             MainActivity act = MainActivity.currentInstance;
             if (act == null) return false;
             final boolean[] started = new boolean[]{true};
             act.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    started[0] = MainActivity.this.startVisibleRemoteUssd(requestId, rawCode);
+                    started[0] = MainActivity.this.startVisibleRemoteUssd(requestId, rawCode, simSlot, subscriptionId);
                 }
             });
             return started[0];

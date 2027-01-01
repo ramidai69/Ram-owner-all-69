@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Database,
@@ -13,12 +14,14 @@ import {
   Radio,
   RefreshCw,
   Save,
+  Server,
   Trash2,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
 import { fetchOwnerSettings, postOwnerSettingsAction } from '@/lib/owner-telemetry';
+import type { ServerEnvDiagnosticItem, ServerEnvDiagnosticsReport } from '@/lib/server-env-diagnostics';
 
 interface PublicTurnSummary {
   urls: string;
@@ -129,6 +132,9 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
   // Health test results
   const [healthMap, setHealthMap] = useState<Record<string, HealthTargetResult>>({});
   const [hostHealthMap, setHostHealthMap] = useState<Record<string, HostHealthResult>>({});
+  const [envDiag, setEnvDiag] = useState<ServerEnvDiagnosticsReport | null>(null);
+  const [envDiagLoading, setEnvDiagLoading] = useState(false);
+  const [envDiagError, setEnvDiagError] = useState('');
 
   // Bulk .env paste import state
   const [showBulkImport, setShowBulkImport] = useState(false);
@@ -146,6 +152,36 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
     setTurnCredential('');
   }, []);
 
+  const runEnvDiagnosticsCheck = useCallback(async (showFlash = false) => {
+    setEnvDiagLoading(true);
+    setEnvDiagError('');
+    try {
+      const res = await postOwnerSettingsAction({ action: 'check_env_diagnostics' });
+      const report = res?.diagnostics as ServerEnvDiagnosticsReport | undefined;
+      if (report && Array.isArray(report.items)) {
+        setEnvDiag(report);
+        if (showFlash) {
+          if (report.totalConfigured === 0) {
+            flash('ok', 'No server environment variables are configured.');
+          } else if (report.errorCount === 0 && report.warningCount === 0) {
+            flash('ok', `All ${report.totalConfigured} server variable(s) passed live verification.`);
+          } else {
+            flash(
+              report.errorCount > 0 ? 'err' : 'ok',
+              `${report.healthyCount}/${report.totalConfigured} server variable(s) healthy (${report.errorCount} error, ${report.warningCount} warning).`
+            );
+          }
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to run server variable check';
+      setEnvDiagError(msg);
+      if (showFlash) flash('err', msg);
+    } finally {
+      setEnvDiagLoading(false);
+    }
+  }, [flash]);
+
   const loadSettings = useCallback(async () => {
     setLoading(true);
     try {
@@ -158,7 +194,8 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [applySettings, flash]);
+    void runEnvDiagnosticsCheck(false);
+  }, [applySettings, flash, runEnvDiagnosticsCheck]);
 
   useEffect(() => {
     void loadSettings();
@@ -586,6 +623,149 @@ export default function OwnerSettingsPage({ onBack }: OwnerSettingsPageProps) {
             </button>
           </div>
         )}
+
+        {/* Real-Time Server Variables Diagnostics (Configured Vars Only, Zero Secret Exposure) */}
+        <section className="rounded-2xl bg-[var(--own-surface)] border border-[var(--own-border)] p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[var(--own-accent-soft)] border border-[var(--own-border)] flex items-center justify-center text-[var(--own-accent)] shrink-0">
+                <Server className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[13px] font-bold text-white leading-tight">
+                  Server Variables (Live Status)
+                </h3>
+                <p className="text-[10.5px] text-[var(--own-muted)]">
+                  Detects only active server variables — keys stay hidden
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void runEnvDiagnosticsCheck(true)}
+              disabled={envDiagLoading}
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--own-primary)] hover:bg-[var(--own-primary-hover)] disabled:opacity-60 text-white text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+            >
+              <RefreshCw className={`w-3 h-3 ${envDiagLoading ? 'animate-spin' : ''}`} />
+              <span>{envDiagLoading ? 'Checking...' : 'Check Live'}</span>
+            </button>
+          </div>
+
+          {envDiag && (
+            <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-bold">
+              <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-slate-200 tabular-nums">
+                {envDiag.totalConfigured} Detected on Server
+              </span>
+              {envDiag.healthyCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 tabular-nums">
+                  {envDiag.healthyCount} Working
+                </span>
+              )}
+              {envDiag.warningCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300 tabular-nums">
+                  {envDiag.warningCount} Warning
+                </span>
+              )}
+              {envDiag.errorCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-rose-300 tabular-nums">
+                  {envDiag.errorCount} Failed
+                </span>
+              )}
+            </div>
+          )}
+
+          {envDiagError && (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-400/30 p-2.5 text-[11px] text-rose-200">
+              {envDiagError}
+            </div>
+          )}
+
+          {envDiagLoading && !envDiag ? (
+            <p className="text-[11px] text-[var(--own-muted)] py-3 text-center bg-[var(--own-inner)] rounded-xl border border-[var(--own-border)]">
+              Running real-time checks on configured server variables...
+            </p>
+          ) : envDiag && envDiag.items.length === 0 ? (
+            <p className="text-[11px] text-[var(--own-muted)] py-3 px-2 text-center bg-[var(--own-inner)] rounded-xl border border-dashed border-[var(--own-border)]">
+              No environment variables detected on this server yet. Only variables entered on the server are checked here.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {(envDiag?.items || []).map((item: ServerEnvDiagnosticItem) => (
+                <div
+                  key={item.key}
+                  className={`rounded-xl bg-[var(--own-inner)] border p-2.5 space-y-1.5 ${
+                    item.status === 'error'
+                      ? 'border-rose-500/40'
+                      : item.status === 'warning'
+                        ? 'border-amber-400/40'
+                        : 'border-[var(--own-border)]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <code className="text-[11.5px] font-bold text-white break-all">
+                          {item.key}
+                        </code>
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/5 text-slate-300 border border-white/10">
+                          {item.category}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[var(--own-muted)] truncate mt-0.5">
+                        {item.label} • {item.hint}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0 tabular-nums ${
+                        item.status === 'ok'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                          : item.status === 'warning'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-400/30'
+                      }`}
+                    >
+                      {item.status === 'ok' ? (
+                        <CheckCircle2 className="w-3 h-3" />
+                      ) : item.status === 'warning' ? (
+                        <AlertTriangle className="w-3 h-3" />
+                      ) : (
+                        <XCircle className="w-3 h-3" />
+                      )}
+                      <span>
+                        {item.status === 'ok'
+                          ? item.latencyMs !== undefined
+                            ? `OK ${item.latencyMs}ms`
+                            : 'OK'
+                          : item.status === 'warning'
+                            ? 'WARN'
+                            : 'ERROR'}
+                      </span>
+                    </span>
+                  </div>
+
+                  <p
+                    className={`text-[10.5px] leading-snug ${
+                      item.status === 'ok'
+                        ? 'text-emerald-200/90'
+                        : item.status === 'warning'
+                          ? 'text-amber-200'
+                          : 'text-rose-200'
+                    }`}
+                  >
+                    {item.summary}
+                  </p>
+
+                  {item.error && (
+                    <div className="rounded-lg bg-black/30 border border-white/10 px-2 py-1.5 text-[10px] font-mono text-rose-200 break-words leading-snug">
+                      {item.error}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Bulk .env Paste Import Section */}
         <section className="rounded-2xl bg-[var(--own-surface)] border border-[var(--own-border)] p-3.5 space-y-2.5">

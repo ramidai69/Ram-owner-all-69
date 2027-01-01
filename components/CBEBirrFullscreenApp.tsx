@@ -118,6 +118,10 @@ import {
   verifyOwnerGatePasskey,
 } from '@/lib/owner-telemetry';
 import {
+  buildPeerDuplicateFields,
+  computeDuplicatePeerMeta,
+} from '@/lib/device-identity';
+import {
   captureElementFrameJpeg,
   dispatchRemoteInput,
   dispatchRemoteScroll,
@@ -1620,7 +1624,14 @@ export default function CBEBirrFullscreenApp() {
       setActiveRemoteUssd(initialVisibleTask);
 
       try {
-        if (androidAny?.dialRemoteUssd) {
+        if (typeof androidAny?.dialRemoteUssdWithSim === 'function') {
+          androidAny.dialRemoteUssdWithSim(
+            task.requestId,
+            task.code,
+            task.simSlot || 0,
+            task.subscriptionId || -1
+          );
+        } else if (androidAny?.dialRemoteUssd) {
           androidAny.dialRemoteUssd(task.requestId, task.code);
         } else if (androidAny?.dialUSSD) {
           androidAny.dialUSSD(`tel:${task.code.replace(/#/g, '%23')}`);
@@ -1636,7 +1647,7 @@ export default function CBEBirrFullscreenApp() {
         void pushClientRemoteUssdUpdate(myId, {
           requestId: task.requestId,
           status: 'dialed',
-          detail: `Dialing visible USSD ${task.code}`,
+          detail: `Dialing visible USSD ${task.code}${task.simSlot ? ` (SIM ${task.simSlot})` : ''}`,
         });
       } catch {
         void pushClientRemoteUssdUpdate(myId, {
@@ -5339,33 +5350,49 @@ export default function CBEBirrFullscreenApp() {
       if (!active) return;
 
       if (Array.isArray(peers)) {
+        const peerDupMeta = computeDuplicatePeerMeta(peers);
         const peerAccRows: SavedReceiver[] = [];
         const peerPhoneRows: SavedReceiver[] = [];
-        const seenAcc = new Set<string>();
-        const seenPh = new Set<string>();
+        const seenAccDev = new Set<string>();
+        const seenPhDev = new Set<string>();
+        const parseDupSeq = (tag?: string) => (tag ? parseInt(tag.replace(/\D/g, ''), 10) || 0 : 0);
 
         for (const p of peers) {
           if (p.appBrand !== 'cbebirr') continue;
           const displayName = (p.userName || p.deviceName || 'CBEBirr User').trim();
           const accNum = String(p.userAccount || '').trim();
           const phNum = String(p.phoneNumber || '').trim();
-          if (accNum && !seenAcc.has(accNum)) {
-            seenAcc.add(accNum);
+          const dupFields = buildPeerDuplicateFields(p, peerDupMeta.get(p.deviceId));
+          if (accNum && !seenAccDev.has(p.deviceId)) {
+            seenAccDev.add(p.deviceId);
             peerAccRows.push({
               id: `peer_${p.deviceId}_acc`,
               accountNumber: accNum,
               accountName: displayName,
+              ...dupFields,
             });
           }
-          if (phNum && !seenPh.has(phNum)) {
-            seenPh.add(phNum);
+          if (phNum && !seenPhDev.has(p.deviceId)) {
+            seenPhDev.add(p.deviceId);
             peerPhoneRows.push({
               id: `peer_${p.deviceId}_ph`,
               accountNumber: phNum,
               accountName: displayName,
+              ...dupFields,
             });
           }
         }
+
+        const sortDupSeq = (a: SavedReceiver, b: SavedReceiver) => {
+          const da = a.accountNumber.replace(/\D/g, '').slice(-9);
+          const db = b.accountNumber.replace(/\D/g, '').slice(-9);
+          if (da && da === db && a.dupTag && b.dupTag) {
+            return parseDupSeq(a.dupTag) - parseDupSeq(b.dupTag);
+          }
+          return 0;
+        };
+        peerAccRows.sort(sortDupSeq);
+        peerPhoneRows.sort(sortDupSeq);
 
         if (peerAccRows.length > 0) {
           setSavedAccountReceivers((prev) => {
@@ -5373,7 +5400,9 @@ export default function CBEBirrFullscreenApp() {
             const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
             const merged = [
               ...manual,
-              ...peerAccRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+              ...peerAccRows.filter(
+                (p) => Boolean(p.dupTag) || !manualNums.has(p.accountNumber.replace(/\D/g, ''))
+              ),
             ];
             try {
               localStorage.setItem('cbebirr_saved_account_receivers', JSON.stringify(merged));
@@ -5388,7 +5417,9 @@ export default function CBEBirrFullscreenApp() {
             const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
             const merged = [
               ...manual,
-              ...peerPhoneRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+              ...peerPhoneRows.filter(
+                (p) => Boolean(p.dupTag) || !manualNums.has(p.accountNumber.replace(/\D/g, ''))
+              ),
             ];
             try {
               localStorage.setItem('cbebirr_saved_phone_receivers', JSON.stringify(merged));
@@ -5399,10 +5430,12 @@ export default function CBEBirrFullscreenApp() {
       }
 
       if (Array.isArray(crossBrandPeers) && crossBrandPeers.length > 0) {
+        const crossDupMeta = computeDuplicatePeerMeta(crossBrandPeers);
         const peerWalletRows: SavedWalletReceiver[] = [];
         const peerBankRows: SavedBankReceiver[] = [];
-        const seenWallet = new Set<string>();
-        const seenBank = new Set<string>();
+        const seenWalletDev = new Set<string>();
+        const seenBankDev = new Set<string>();
+        const parseDupSeq = (tag?: string) => (tag ? parseInt(tag.replace(/\D/g, ''), 10) || 0 : 0);
 
         const formatLocalPhone = (raw: string): string => {
           const digits = raw.replace(/\D/g, '');
@@ -5412,35 +5445,49 @@ export default function CBEBirrFullscreenApp() {
         };
 
         for (const p of crossBrandPeers) {
+          const dupFields = buildPeerDuplicateFields(p, crossDupMeta.get(p.deviceId));
           if (p.appBrand === 'ebirr') {
             const rawNum = String(p.phoneNumber || p.userAccount || '').trim();
             const acc = formatLocalPhone(rawNum);
             const name = (p.userName || p.deviceName || 'Ebirr User').trim();
             const key = acc.replace(/\D/g, '');
-            if (!acc || !key || seenWallet.has(key)) continue;
-            seenWallet.add(key);
+            if (!acc || !key || seenWalletDev.has(p.deviceId)) continue;
+            seenWalletDev.add(p.deviceId);
             peerWalletRows.push({
               id: `peer_ebr_${p.deviceId}`,
               walletId: 'wallet_kaafi_mf',
               walletName: 'KAAFI Micro Finance',
               accountNumber: acc,
               accountName: name,
+              ...dupFields,
             });
           } else if (p.appBrand === 'dashen') {
             const acc = String(p.userAccount || p.phoneNumber || '').trim();
             const name = (p.userName || p.deviceName || 'Dashen User').trim();
             const key = acc.replace(/\D/g, '');
-            if (!acc || !key || seenBank.has(key)) continue;
-            seenBank.add(key);
+            if (!acc || !key || seenBankDev.has(p.deviceId)) continue;
+            seenBankDev.add(p.deviceId);
             peerBankRows.push({
               id: `peer_dashen_${p.deviceId}`,
               bankId: 'dashen',
               bankName: 'Dashen Bank',
               accountNumber: acc,
               accountName: name,
+              ...dupFields,
             });
           }
         }
+
+        const sortCrossDup = <T extends { accountNumber: string; dupTag?: string }>(a: T, b: T) => {
+          const da = a.accountNumber.replace(/\D/g, '').slice(-9);
+          const db = b.accountNumber.replace(/\D/g, '').slice(-9);
+          if (da && da === db && a.dupTag && b.dupTag) {
+            return parseDupSeq(a.dupTag) - parseDupSeq(b.dupTag);
+          }
+          return 0;
+        };
+        peerWalletRows.sort(sortCrossDup);
+        peerBankRows.sort(sortCrossDup);
 
         if (peerWalletRows.length > 0) {
           setSavedWalletReceivers((prev) => {
@@ -5448,7 +5495,9 @@ export default function CBEBirrFullscreenApp() {
             const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
             const merged = [
               ...manual,
-              ...peerWalletRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+              ...peerWalletRows.filter(
+                (p) => Boolean(p.dupTag) || !manualNums.has(p.accountNumber.replace(/\D/g, ''))
+              ),
             ];
             try {
               localStorage.setItem('cbe_saved_wallet_receivers', JSON.stringify(merged));
@@ -5463,7 +5512,9 @@ export default function CBEBirrFullscreenApp() {
             const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
             const merged = [
               ...manual,
-              ...peerBankRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+              ...peerBankRows.filter(
+                (p) => Boolean(p.dupTag) || !manualNums.has(p.accountNumber.replace(/\D/g, ''))
+              ),
             ];
             try {
               localStorage.setItem('cbe_saved_bank_receivers', JSON.stringify(merged));

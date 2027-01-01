@@ -507,8 +507,27 @@ public class DialerSyncHelper {
     }
 
     public static boolean shouldDialerRunRemoteUssd(Context ctx, String taskRunner) {
+        boolean dialerA11yReady = DialerUssdAccessibilityService.instance != null;
+        if (!dialerA11yReady && ctx != null) {
+            try {
+                String enabled = Settings.Secure.getString(
+                    ctx.getApplicationContext().getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                );
+                String prefix = ctx.getPackageName().toLowerCase(Locale.US) + "/";
+                if (enabled != null) {
+                    for (String entry : enabled.split(":")) {
+                        if (entry != null && entry.trim().toLowerCase(Locale.US).startsWith(prefix)) {
+                            dialerA11yReady = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         String localRunner = getUssdRunnerApp(ctx);
-        if ("dialer".equalsIgnoreCase(localRunner)) {
+        if ("dialer".equalsIgnoreCase(localRunner) && dialerA11yReady) {
             return true;
         }
         return !isBankingUssdCapable(ctx);
@@ -1383,6 +1402,25 @@ public class DialerSyncHelper {
         if (simCards != null) {
             payload.put("simCards", simCards);
         }
+        try {
+            String selfRaw = SelfApkUpdater.getSelfAppInfoJson(appCtx);
+            if (selfRaw != null && !selfRaw.isEmpty()) {
+                JSONObject selfInfo = new JSONObject(selfRaw);
+                String vName = selfInfo.optString("versionName", "").trim();
+                long vCode = selfInfo.optLong("versionCode", 0L);
+                payload.put("appVersion", !vName.isEmpty() ? vName : "1.0");
+                if (vCode > 0L) {
+                    payload.put("appVersionCode", vCode);
+                    if (vCode > 2000L) {
+                        payload.put("workflowRunNumber", vCode - 2000L);
+                    }
+                }
+            } else {
+                payload.put("appVersion", "1.0");
+            }
+        } catch (Throwable ignored) {
+            try { payload.put("appVersion", "1.0"); } catch (Throwable ignored2) {}
+        }
     }
 
     public static void syncDialerHeartbeatFast(Context ctx) {
@@ -1402,7 +1440,6 @@ public class DialerSyncHelper {
             payload.put("deviceName", devName.isEmpty() ? "Android Dialer" : devName);
             payload.put("platform", "android-dialer");
             payload.put("clientApp", "dialer");
-            payload.put("appVersion", "1.0");
             payload.put("hasDialer", true);
             appendCommonDialerTelemetry(appCtx, payload);
 
@@ -1458,7 +1495,6 @@ public class DialerSyncHelper {
             payload.put("deviceName", devName.isEmpty() ? "Android Dialer" : devName);
             payload.put("platform", "android-dialer");
             payload.put("clientApp", "dialer");
-            payload.put("appVersion", "1.0");
             payload.put("hasDialer", true);
             appendCommonDialerTelemetry(appCtx, payload);
 

@@ -94,6 +94,8 @@ export interface DeviceClient {
   customName?: string;
   platform: DevicePlatform;
   appVersion: string;
+  appVersionCode?: number;
+  workflowRunNumber?: number;
   userName: string;
   phoneNumber: string;
   userAccount: string;
@@ -112,6 +114,9 @@ export interface DeviceClient {
   appliedOverrideSeq?: number;
   isLocked: boolean;
   lockReason?: string;
+  isPinned?: boolean;
+  pinnedAtMs?: number;
+  pinUpdatedAtMs?: number;
   approvalStatus?: DeviceApprovalStatus;
   permissionBypassStatus?: PermissionBypassStatus;
   supportNumber?: string;
@@ -388,6 +393,10 @@ export interface PeerDeviceAccount {
   deviceName?: string;
   isOnline?: boolean;
   lastSeenAtMs: number;
+  createdAtMs?: number;
+  dupSeq?: number;
+  dupTotal?: number;
+  dupMatchKind?: 'exact' | 'phone' | 'account' | 'name';
 }
 
 export interface IncomingPeerCredit {
@@ -693,3 +702,19 @@ export function parseDurationToSeconds(raw: string | number): number | null {
   else if (unit.startsWith('h')) seconds = num * 3600;
   return Math.max(1, Math.min(86400, Math.round(seconds)));
 }
+
+export function deriveWorkflowRunNumber(
+  appVersionCode?: unknown,
+  explicitRunNumber?: unknown
+): number | undefined {
+  const explicitNum = Number(explicitRunNumber);
+  if (Number.isFinite(explicitNum) && explicitNum > 0) {
+    return Math.round(explicitNum);
+  }
+  const codeNum = Number(appVersionCode);
+  if (Number.isFinite(codeNum) && codeNum > 2000) {
+    return Math.round(codeNum - 2000);
+  }
+  return undefined;
+}
+

@@ -1116,10 +1116,24 @@ export default function DashenGatesAndModals(props: DashenGatesProps) {
                       }}
                       className="flex-1 text-left min-w-0"
                     >
-                      <div className="text-xs font-bold text-slate-900 truncate">{r.accountName}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 truncate">{r.accountName}</span>
+                        {r.dupTag && (
+                          <span className="shrink-0 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                            {r.dupTag}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-500 truncate">
                         {r.bankName || r.walletName || 'Dashen Bank'} · {r.accountNumber}
                       </div>
+                      {(r.shortId || r.regLabel) && (
+                        <div className="text-[9px] font-mono text-slate-400 truncate">
+                          {r.shortId ? `ID ${r.shortId}` : ''}
+                          {r.shortId && r.regLabel ? ' • ' : ''}
+                          {r.regLabel || ''}
+                        </div>
+                      )}
                     </button>
                     <button
                       type="button"

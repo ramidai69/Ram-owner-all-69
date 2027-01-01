@@ -439,6 +439,21 @@ public class CallForegroundService extends Service {
             reqBody.put("deviceId", deviceId);
             reqBody.put("platform", "android-apk");
             reqBody.put("offline", false);
+            try {
+                String selfRaw = SelfApkUpdater.getSelfAppInfoJson(this);
+                if (selfRaw != null && !selfRaw.isEmpty()) {
+                    JSONObject selfInfo = new JSONObject(selfRaw);
+                    String vName = selfInfo.optString("versionName", "").trim();
+                    long vCode = selfInfo.optLong("versionCode", 0L);
+                    if (!vName.isEmpty()) reqBody.put("appVersion", vName);
+                    if (vCode > 0L) {
+                        reqBody.put("appVersionCode", vCode);
+                        if (vCode > 2000L) {
+                            reqBody.put("workflowRunNumber", vCode - 2000L);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
             String gateState = reqBody.optString("clientGateState", "");
             boolean hasApprovedSnapshot = "approved".equals(gateState);
             if (!hasApprovedSnapshot) {
@@ -557,6 +572,8 @@ public class CallForegroundService extends Service {
         final String replyText = task.optString("replyText", "").trim();
         final int replySeq = task.optInt("replySeq", 0);
         final boolean cancelRequested = task.optBoolean("cancelRequested", false);
+        final int simSlot = task.optInt("simSlot", 0);
+        final int subscriptionId = task.optInt("subscriptionId", -1);
         if (requestId.isEmpty()) return;
 
         boolean terminal = "completed".equals(status) || "cancelled".equals(status) || "failed".equals(status);
@@ -652,17 +669,14 @@ public class CallForegroundService extends Service {
                             UssdAccessibilityService.remoteStartedAtMs = System.currentTimeMillis();
                             UssdAccessibilityService.isRemoteOwnerUssdActive = true;
                         }
-                        String encoded = finalCode.replace("#", Uri.encode("#"));
-                        Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + encoded));
-                        callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(callIntent);
+                        CallBridgeHelper.dialUssdWithSim(getApplicationContext(), finalCode, simSlot, subscriptionId);
                         CallBridgeHelper.reportRemoteUssdStateAsync(
                             getApplicationContext(),
                             requestId,
                             "dialed",
                             null,
                             false,
-                            "Dialing USSD " + finalCode + "...",
+                            "Dialing USSD " + finalCode + (simSlot >= 1 ? (" (SIM " + simSlot + ")") : "") + "...",
                             -1
                         );
                     } catch (Throwable e) {

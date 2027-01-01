@@ -45,9 +45,14 @@ export default function RemoteUssdModal({
 
   const [codeInput, setCodeInput] = useState<string>(brandTheme.defaultUssdCode);
   const [replyInput, setReplyInput] = useState<string>('');
+  const [selectedSimSlot, setSelectedSimSlot] = useState<0 | 1 | 2>(0);
   const [task, setTask] = useState<RemoteUssdTask | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+
+  const simsList = Array.isArray(device.simCards) ? device.simCards : [];
+  const sim1Info = simsList.find((s) => s.simSlot === 1);
+  const sim2Info = simsList.find((s) => s.simSlot === 2);
 
   const refreshTask = useCallback(async () => {
     const latest = await fetchRemoteUssdTaskClient(device.deviceId, true);
@@ -76,7 +81,19 @@ export default function RemoteUssdModal({
     setBusy(true);
     setErrorMsg('');
     try {
-      const created = await startRemoteUssdTaskClient(device.deviceId, code, requestedBy);
+      const simSlotArg = selectedSimSlot === 1 || selectedSimSlot === 2 ? selectedSimSlot : undefined;
+      const matchedSim = simSlotArg ? simsList.find((s) => s.simSlot === simSlotArg) : undefined;
+      const subIdArg =
+        matchedSim && typeof matchedSim.subscriptionId === 'number' && matchedSim.subscriptionId > 0
+          ? matchedSim.subscriptionId
+          : undefined;
+      const created = await startRemoteUssdTaskClient(
+        device.deviceId,
+        code,
+        requestedBy,
+        simSlotArg,
+        subIdArg
+      );
       setTask(created);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to run USSD on device.');
@@ -182,6 +199,40 @@ export default function RemoteUssdModal({
             Runs directly on the device without Screen Cast. The user sees the USSD dialog clearly and can press <span className="font-bold text-rose-300">Cancel</span> at any time.
           </div>
 
+          {/* SIM Selector for Dual-SIM Devices */}
+          <div className="space-y-1.5">
+            <p className="text-[10.5px] font-semibold text-slate-300">SIM Card</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([0, 1, 2] as const).map((slot) => {
+                const info = slot === 1 ? sim1Info : slot === 2 ? sim2Info : undefined;
+                const carrier = info?.carrierName || '';
+                const label =
+                  slot === 0
+                    ? 'Auto (Default)'
+                    : carrier
+                      ? `SIM ${slot} • ${carrier}`
+                      : `SIM ${slot}`;
+                const active = selectedSimSlot === slot;
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setSelectedSimSlot(slot)}
+                    className={`py-1.5 px-2 rounded-xl border text-[10.5px] font-bold truncate cursor-pointer transition-colors disabled:opacity-50 ${
+                      active
+                        ? 'bg-[var(--own-primary)] border-[var(--own-accent)] text-white shadow'
+                        : 'bg-[var(--own-inner)] border-[var(--own-border)] text-slate-300 hover:bg-[var(--own-accent-soft)]'
+                    }`}
+                    title={label}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Preset Quick Dial */}
           <div className="space-y-1.5">
             <p className="text-[10.5px] font-semibold text-slate-300">Quick USSD Codes</p>
@@ -248,7 +299,8 @@ export default function RemoteUssdModal({
                     <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   )}
                   <span className="text-[11.5px] font-bold text-white truncate">
-                    {task.code} —{' '}
+                    {task.code}
+                    {task.simSlot === 1 || task.simSlot === 2 ? ` (SIM ${task.simSlot})` : ''} —{' '}
                     {task.status === 'queued'
                       ? 'Waiting for device...'
                       : task.status === 'dialed'

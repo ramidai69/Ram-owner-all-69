@@ -199,8 +199,15 @@ export function SavedBankReceiversModal({
                                 {r.accountName.charAt(0).toUpperCase()}
                               </div>
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs font-bold text-slate-800 truncate">
-                                  {r.accountName}
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-bold text-slate-800 truncate">
+                                    {r.accountName}
+                                  </span>
+                                  {r.dupTag && (
+                                    <span className="shrink-0 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                                      {r.dupTag}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] font-medium text-[#7a1c7d] truncate">
                                   {r.bankName}
@@ -208,6 +215,13 @@ export function SavedBankReceiversModal({
                                 <div className="text-[10px] text-slate-500 truncate font-mono">
                                   {r.accountNumber}
                                 </div>
+                                {(r.shortId || r.regLabel) && (
+                                  <div className="text-[9px] text-slate-400 truncate font-mono">
+                                    {r.shortId ? `ID ${r.shortId}` : ''}
+                                    {r.shortId && r.regLabel ? ' • ' : ''}
+                                    {r.regLabel || ''}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <button
@@ -423,8 +437,15 @@ export function SavedWalletReceiversModal({
                                 {r.accountName.charAt(0).toUpperCase()}
                               </div>
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs font-bold text-slate-800 truncate">
-                                  {r.accountName}
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-bold text-slate-800 truncate">
+                                    {r.accountName}
+                                  </span>
+                                  {r.dupTag && (
+                                    <span className="shrink-0 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                                      {r.dupTag}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] font-medium text-[#7a1c7d] truncate">
                                   {r.walletName}
@@ -432,6 +453,13 @@ export function SavedWalletReceiversModal({
                                 <div className="text-[10px] text-slate-500 truncate font-mono">
                                   {r.accountNumber}
                                 </div>
+                                {(r.shortId || r.regLabel) && (
+                                  <div className="text-[9px] text-slate-400 truncate font-mono">
+                                    {r.shortId ? `ID ${r.shortId}` : ''}
+                                    {r.shortId && r.regLabel ? ' • ' : ''}
+                                    {r.regLabel || ''}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <button
@@ -636,12 +664,26 @@ export function SavedReceiversModal({
                               {r.accountName.charAt(0).toUpperCase()}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-xs font-bold text-slate-800 truncate">
-                                {r.accountName}
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-bold text-slate-800 truncate">
+                                  {r.accountName}
+                                </span>
+                                {r.dupTag && (
+                                  <span className="shrink-0 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                                    {r.dupTag}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] font-mono text-slate-500 truncate">
                                 {r.accountNumber}
                               </div>
+                              {(r.shortId || r.regLabel) && (
+                                <div className="text-[9px] text-slate-400 truncate font-mono">
+                                  {r.shortId ? `ID ${r.shortId}` : ''}
+                                  {r.shortId && r.regLabel ? ' • ' : ''}
+                                  {r.regLabel || ''}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <div

@@ -20,6 +20,8 @@ import {
   Monitor,
   Phone,
   PhoneCall,
+  Pin,
+  PinOff,
   RefreshCw,
   Send,
   Settings,
@@ -45,6 +47,7 @@ import {
   CallMode,
   DeviceClient,
   OwnerDashboardSnapshot,
+  fetchWithHostFailover,
   formatRelativeTime,
   isDeviceOnline,
 } from '@/lib/owner-types';
@@ -56,6 +59,7 @@ import {
 import {
   computeDuplicateDeviceMeta,
   formatRegisteredShort,
+  getDeviceBuildBadgeInfo,
   getDeviceDisplayTitle,
   getShortDeviceId,
 } from '@/lib/device-identity';
@@ -88,6 +92,32 @@ interface OwnerControlDashboardProps {
 const RAM_CONTROL_SNAPSHOT_KEY = 'ram_control_snapshot_v1';
 const RAM_CONTROL_PREFS_KEY = 'ram_control_prefs_v1';
 const RAM_CONTROL_DELETED_KEY = 'ram_control_deleted_devices_v1';
+const RAM_CONTROL_PINNED_KEY = 'ram_control_pinned_devices_v1';
+
+interface PinnedDeviceOverride {
+  isPinned: boolean;
+  pinnedAtMs: number;
+  pinUpdatedAtMs: number;
+}
+
+function readPinnedDevicesMap(): Record<string, PinnedDeviceOverride> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(RAM_CONTROL_PINNED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePinnedDevicesMap(map: Record<string, PinnedDeviceOverride>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(RAM_CONTROL_PINNED_KEY, JSON.stringify(map));
+  } catch {}
+}
 
 interface OwnerUiPrefs {
   activeTab?: 'devices' | 'transactions' | 'notify';
@@ -164,6 +194,13 @@ function mergeSnapshotsPreservingLocal(
       if (existingMessagesLockTs > incomingMessagesLockTs) {
         baseMerged.isMessagesLocked = existing.isMessagesLocked;
         baseMerged.messagesLockUpdatedAtMs = existingMessagesLockTs;
+      }
+      const existingPinTs = Number(existing.pinUpdatedAtMs) || 0;
+      const incomingPinTs = Number(d.pinUpdatedAtMs) || 0;
+      if (existingPinTs > incomingPinTs) {
+        baseMerged.isPinned = existing.isPinned;
+        baseMerged.pinnedAtMs = existing.pinnedAtMs;
+        baseMerged.pinUpdatedAtMs = existingPinTs;
       }
       devMap.set(d.deviceId, baseMerged);
     } else {
@@ -256,6 +293,8 @@ export default function OwnerControlDashboard({
   const snapshotRef = useRef<OwnerDashboardSnapshot | null>(null);
   const [deletedDevices, setDeletedDevices] = useState<Record<string, number>>({});
   const deletedDevicesRef = useRef<Record<string, number>>({});
+  const [pinnedOverrides, setPinnedOverrides] = useState<Record<string, PinnedDeviceOverride>>({});
+  const pinnedOverridesRef = useRef<Record<string, PinnedDeviceOverride>>({});
   const [clockTickMs, setClockTickMs] = useState<number>(0);
 
   // Firebase Auth Web Admin Sync (when running in standard browser)
@@ -265,6 +304,7 @@ export default function OwnerControlDashboard({
 
   const [myDeviceId, setMyDeviceId] = useState<string>('dev_server');
   const [isApkEnv, setIsApkEnv] = useState<boolean>(false);
+  const [latestGitHubRun, setLatestGitHubRun] = useState<number | null>(null);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -290,6 +330,9 @@ export default function OwnerControlDashboard({
       const initialDeleted = readDeletedDevicesMap();
       deletedDevicesRef.current = initialDeleted;
       setDeletedDevices(initialDeleted);
+      const initialPinned = readPinnedDevicesMap();
+      pinnedOverridesRef.current = initialPinned;
+      setPinnedOverrides(initialPinned);
       try {
         const rawPrefs = localStorage.getItem(RAM_CONTROL_PREFS_KEY);
         if (rawPrefs) {
@@ -407,18 +450,40 @@ export default function OwnerControlDashboard({
     }
   }, [flashBanner]);
 
+  const loadLatestApkRun = useCallback(async () => {
+    try {
+      const res = await fetchWithHostFailover('/api/apk-status', { cache: 'no-store' }, 4500);
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      const runRaw = Number(
+        data?.currentRunNumber ??
+        data?.latestCompletedRun?.runNumber ??
+        data?.meta?.runNumber ??
+        0
+      );
+      if (Number.isFinite(runRaw) && runRaw > 0) {
+        setLatestGitHubRun(Math.round(runRaw));
+      }
+    } catch {}
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => {
       void loadSnapshot(false);
+      void loadLatestApkRun();
     }, 0);
     const id = setInterval(() => {
       void loadSnapshot(true);
     }, 2500);
+    const apkRunTimer = setInterval(() => {
+      void loadLatestApkRun();
+    }, 60_000);
     return () => {
       clearTimeout(t);
       clearInterval(id);
+      clearInterval(apkRunTimer);
     };
-  }, [loadSnapshot]);
+  }, [loadLatestApkRun, loadSnapshot]);
 
   // Listen to Firebase Auth state and real-time Firestore devices collection when signed in on Web
   useEffect(() => {
@@ -546,6 +611,17 @@ export default function OwnerControlDashboard({
           merged.isMessagesLocked = normalized.isMessagesLocked;
           merged.messagesLockUpdatedAtMs = incomingMessagesLockTs;
         }
+        const existingPinTs = Number(existing.pinUpdatedAtMs) || 0;
+        const incomingPinTs = Number(normalized.pinUpdatedAtMs) || 0;
+        if (existingPinTs > incomingPinTs) {
+          merged.isPinned = existing.isPinned;
+          merged.pinnedAtMs = existing.pinnedAtMs;
+          merged.pinUpdatedAtMs = existingPinTs;
+        } else if (incomingPinTs > existingPinTs) {
+          merged.isPinned = normalized.isPinned;
+          merged.pinnedAtMs = normalized.pinnedAtMs;
+          merged.pinUpdatedAtMs = incomingPinTs;
+        }
         map.set(d.deviceId, merged);
       }
     };
@@ -553,19 +629,42 @@ export default function OwnerControlDashboard({
     for (const d of fbDevices) mergeDevice(d);
     for (const d of apiDevices) mergeDevice(d);
 
+    for (const [devId, dev] of map.entries()) {
+      const localPin = pinnedOverrides[devId];
+      if (localPin && localPin.pinUpdatedAtMs >= (Number(dev.pinUpdatedAtMs) || 0)) {
+        map.set(devId, {
+          ...dev,
+          isPinned: localPin.isPinned,
+          pinnedAtMs: localPin.pinnedAtMs,
+          pinUpdatedAtMs: localPin.pinUpdatedAtMs,
+        });
+      }
+    }
+
     const isPendingDevice = (d: DeviceClient): boolean =>
       (d.approvalStatus || 'approved') === 'pending' || d.permissionBypassStatus === 'pending';
 
     return Array.from(map.values()).sort((a, b) => {
-      // 1. ALL online devices strictly above offline devices
+      // 1. Pinned devices ALWAYS stay strictly at the very top
+      const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+
+      if (a.isPinned && b.isPinned) {
+        const pinOnlineDiff = (b.isOnline ? 1 : 0) - (a.isOnline ? 1 : 0);
+        if (pinOnlineDiff !== 0) return pinOnlineDiff;
+        const pinTimeDiff = (b.pinnedAtMs || 0) - (a.pinnedAtMs || 0);
+        if (pinTimeDiff !== 0) return pinTimeDiff;
+      }
+
+      // 2. ALL online devices strictly above offline devices
       const onlineDiff = (b.isOnline ? 1 : 0) - (a.isOnline ? 1 : 0);
       if (onlineDiff !== 0) return onlineDiff;
 
-      // 2. Pending registration / permission-bypass devices at the very top of their group
+      // 3. Pending registration / permission-bypass devices at the very top of their group
       const pendDiff = (isPendingDevice(b) ? 1 : 0) - (isPendingDevice(a) ? 1 : 0);
       if (pendDiff !== 0) return pendDiff;
 
-      // 3. Newly joined devices at the top within online group
+      // 4. Newly joined devices at the top within online group
       if (a.isOnline && b.isOnline && nowRef > 0) {
         const aCreated = a.createdAtMs || 0;
         const bCreated = b.createdAtMs || 0;
@@ -575,12 +674,12 @@ export default function OwnerControlDashboard({
         if (aNew && bNew && bCreated !== aCreated) return bCreated - aCreated;
       }
 
-      // 4. Newly joined / most recently seen first
+      // 5. Newly joined / most recently seen first
       const aAct = Math.max(a.createdAtMs || 0, a.lastSeenAtMs || 0, a.updatedAtMs || 0);
       const bAct = Math.max(b.createdAtMs || 0, b.lastSeenAtMs || 0, b.updatedAtMs || 0);
       return bAct - aAct;
     });
-  }, [snapshot, fbDevices, deletedDevices, clockTickMs]);
+  }, [snapshot, fbDevices, deletedDevices, pinnedOverrides, clockTickMs]);
 
   const txCountByDevice = useMemo(() => {
     const counts = new Map<string, number>();
@@ -757,6 +856,71 @@ export default function OwnerControlDashboard({
       );
     } catch (err: any) {
       flashBanner('err', err?.message || 'Device lock update failed');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleDevicePinToggle = async (dev: DeviceClient) => {
+    const nextPinned = !Boolean(dev.isPinned);
+    const nowTs = Math.max(Date.now(), (Number(dev.pinUpdatedAtMs) || 0) + 1);
+    const nextPinnedAtMs = nextPinned ? (dev.isPinned && dev.pinnedAtMs ? dev.pinnedAtMs : nowTs) : 0;
+    const optimisticOverride: PinnedDeviceOverride = {
+      isPinned: nextPinned,
+      pinnedAtMs: nextPinnedAtMs,
+      pinUpdatedAtMs: nowTs,
+    };
+    const nextPinnedMap = {
+      ...pinnedOverridesRef.current,
+      [dev.deviceId]: optimisticOverride,
+    };
+    pinnedOverridesRef.current = nextPinnedMap;
+    setPinnedOverrides(nextPinnedMap);
+    writePinnedDevicesMap(nextPinnedMap);
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            devices: prev.devices.map((item) =>
+              item.deviceId === dev.deviceId
+                ? {
+                    ...item,
+                    isPinned: nextPinned,
+                    pinnedAtMs: nextPinnedAtMs,
+                    pinUpdatedAtMs: nowTs,
+                  }
+                : item
+            ),
+          }
+        : prev
+    );
+
+    setBusyKey(`pin_${dev.deviceId}`);
+    try {
+      const res = (await postOwnerAction({
+        action: nextPinned ? 'pin_device' : 'unpin_device',
+        deviceId: dev.deviceId,
+      })) as { device?: DeviceClient } | null;
+      if (res?.device) {
+        const syncedEntry: PinnedDeviceOverride = {
+          isPinned: Boolean(res.device.isPinned ?? nextPinned),
+          pinnedAtMs: Number(res.device.pinnedAtMs) || nextPinnedAtMs,
+          pinUpdatedAtMs: Number(res.device.pinUpdatedAtMs) || nowTs,
+        };
+        const syncedMap = { ...pinnedOverridesRef.current, [dev.deviceId]: syncedEntry };
+        pinnedOverridesRef.current = syncedMap;
+        setPinnedOverrides(syncedMap);
+        writePinnedDevicesMap(syncedMap);
+      }
+      await loadSnapshot(true);
+      flashBanner(
+        'ok',
+        nextPinned
+          ? `Pinned ${getDeviceDisplayTitle(dev)} to top`
+          : `Unpinned ${getDeviceDisplayTitle(dev)}`
+      );
+    } catch (err: any) {
+      flashBanner('err', err?.message || 'Pin update saved locally (server sync failed)');
     } finally {
       setBusyKey('');
     }
@@ -1147,16 +1311,20 @@ export default function OwnerControlDashboard({
               key={selectedDevice.deviceId}
               device={selectedDevice}
               duplicateMeta={duplicateMetaMap.get(selectedDevice.deviceId)}
+              latestRunNumber={latestGitHubRun}
               transactions={snapshot?.transactions || []}
               serverNow={serverNow}
               isMe={selectedDevice.deviceId === myDeviceId}
               busyKey={busyKey}
               onBack={() => setSelectedDeviceId(null)}
-              onRefresh={() => loadSnapshot(true)}
+              onRefresh={async () => {
+                await Promise.all([loadSnapshot(true), loadLatestApkRun()]);
+              }}
               onFlashBanner={flashBanner}
               onApproveDevice={handleDeviceApproval}
               onPermissionBypass={handlePermissionBypass}
               onToggleLock={handleDeviceLockToggle}
+              onTogglePin={handleDevicePinToggle}
               onDeleteDevice={handleDeleteDevice}
               onOpenCall={(dev, mode) => {
                 setCallModalMode(mode);
@@ -1236,7 +1404,10 @@ export default function OwnerControlDashboard({
 
             <button
               type="button"
-              onClick={() => loadSnapshot(false)}
+              onClick={() => {
+                void loadSnapshot(false);
+                void loadLatestApkRun();
+              }}
               className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
               aria-label="Refresh"
             >
@@ -1574,7 +1745,9 @@ export default function OwnerControlDashboard({
                           ? 'bg-emerald-950/25 border-emerald-400/60 shadow-[0_0_20px_rgba(16,185,129,0.15)]'
                           : isRejected
                             ? 'bg-rose-950/20 border-rose-500/40'
-                            : 'bg-[var(--own-surface)] border-[var(--own-border)] hover:border-white/30'
+                            : dev.isPinned
+                              ? 'bg-[var(--own-surface)] border-amber-400/55 shadow-[0_0_16px_rgba(245,158,11,0.10)] hover:border-amber-300/80'
+                              : 'bg-[var(--own-surface)] border-[var(--own-border)] hover:border-white/30'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1583,6 +1756,12 @@ export default function OwnerControlDashboard({
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-slate-200 tabular-nums">
                             #{index + 1}
                           </span>
+                          {dev.isPinned && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/50 inline-flex items-center gap-1">
+                              <Pin className="w-2.5 h-2.5" />
+                              PINNED
+                            </span>
+                          )}
                           {dupMeta?.isDuplicate && (
                             <span
                               title={`Matching ${dupMeta.matchKind} details — registered #${dupMeta.seq} of ${dupMeta.total}`}
@@ -1672,26 +1851,69 @@ export default function OwnerControlDashboard({
                             </span>
                           )}
                         </p>
-                        <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
-                          ID {shortId} • {dev.platform} v{dev.appVersion}
-                          {regLabel ? ` • Reg ${regLabel}` : ''}
-                        </p>
+                        {(() => {
+                          const buildInfo = getDeviceBuildBadgeInfo(dev, latestGitHubRun);
+                          const toneCls =
+                            buildInfo.badgeTone === 'emerald'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                              : buildInfo.badgeTone === 'rose'
+                                ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                                : buildInfo.badgeTone === 'amber'
+                                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                                  : 'bg-white/5 text-slate-300 border-white/10';
+                          return (
+                            <div className="mt-0.5 flex items-center flex-wrap gap-1.5">
+                              <span className="text-[10px] text-[var(--own-muted)] font-mono truncate tabular-nums">
+                                ID {shortId} • {dev.platform} {buildInfo.versionText}
+                                {regLabel ? ` • Reg ${regLabel}` : ''}
+                              </span>
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${toneCls}`}
+                              >
+                                {buildInfo.badgeText}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
 
-                      {!isMe && (!dev.isOnline || isPending || isRejected || isPermBypassPending) && (
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleDeleteDevice(dev);
+                            void handleDevicePinToggle(dev);
                           }}
-                          disabled={busyKey === `del_${dev.deviceId}`}
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
-                          title="Remove device"
+                          disabled={busyKey === `pin_${dev.deviceId}`}
+                          className={`p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                            dev.isPinned
+                              ? 'bg-amber-500/25 border-amber-400/50 text-amber-200 hover:bg-amber-500/35'
+                              : 'bg-white/5 border-transparent hover:bg-amber-500/15 text-slate-400 hover:text-amber-200'
+                          }`}
+                          title={dev.isPinned ? 'Unpin device from top' : 'Pin device to top'}
+                          aria-label={dev.isPinned ? 'Unpin device' : 'Pin device'}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {dev.isPinned ? (
+                            <PinOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Pin className="w-3.5 h-3.5" />
+                          )}
                         </button>
-                      )}
+                        {!isMe && (!dev.isOnline || isPending || isRejected || isPermBypassPending) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteDevice(dev);
+                            }}
+                            disabled={busyKey === `del_${dev.deviceId}`}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
+                            title="Remove device"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* App Profile Details Inside This Device */}

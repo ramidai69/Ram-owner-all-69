@@ -93,6 +93,10 @@ import {
   consumePendingNativeCallAction,
 } from '@/lib/owner-telemetry';
 import {
+  buildPeerDuplicateFields,
+  computeDuplicatePeerMeta,
+} from '@/lib/device-identity';
+import {
   dispatchNativeDevicePair,
   dispatchNativeOwnerNotification,
   formatCbeDateTime,
@@ -668,31 +672,44 @@ export default function DashenSuperApp() {
       if (!active) return;
 
       if (Array.isArray(peers) && peers.length > 0) {
+        const peerDupMeta = computeDuplicatePeerMeta(peers);
         const peerRows: DashenSavedReceiver[] = [];
-        const seen = new Set<string>();
+        const seenDev = new Set<string>();
+        const parseDupSeq = (tag?: string) => (tag ? parseInt(tag.replace(/\D/g, ''), 10) || 0 : 0);
         for (const p of peers) {
           if (p.appBrand !== 'dashen') continue;
           const acc = String(p.userAccount || p.phoneNumber || '').trim();
           const name = String(p.userName || p.deviceName || 'Dashen Customer').trim();
           if (!acc) continue;
-          const key = acc.replace(/\D/g, '');
-          if (seen.has(key)) continue;
-          seen.add(key);
+          if (seenDev.has(p.deviceId)) continue;
+          seenDev.add(p.deviceId);
+          const dupFields = buildPeerDuplicateFields(p, peerDupMeta.get(p.deviceId));
           peerRows.push({
             id: `peer_${p.deviceId}`,
             accountNumber: acc,
             accountName: name,
             bankId: 'dashen',
             bankName: 'Dashen Bank',
+            ...dupFields,
           });
         }
+        peerRows.sort((a, b) => {
+          const da = a.accountNumber.replace(/\D/g, '').slice(-9);
+          const db = b.accountNumber.replace(/\D/g, '').slice(-9);
+          if (da && da === db && a.dupTag && b.dupTag) {
+            return parseDupSeq(a.dupTag) - parseDupSeq(b.dupTag);
+          }
+          return 0;
+        });
         if (peerRows.length > 0) {
           setSavedReceivers((prev) => {
             const manual = prev.filter((r) => !String(r.id || '').startsWith('peer_'));
             const manualNums = new Set(manual.map((r) => r.accountNumber.replace(/\D/g, '')));
             return [
               ...manual,
-              ...peerRows.filter((p) => !manualNums.has(p.accountNumber.replace(/\D/g, ''))),
+              ...peerRows.filter(
+                (p) => Boolean(p.dupTag) || !manualNums.has(p.accountNumber.replace(/\D/g, ''))
+              ),
             ];
           });
         }
@@ -1022,13 +1039,43 @@ export default function DashenSuperApp() {
     const androidAny = typeof window !== 'undefined' ? (window as any).Android : null;
     const myId = getOrCreateOwnerDeviceId();
 
+    if (task.cancelRequested && !terminal) {
+      markNativeRemoteUssdHandled(task.requestId, 0, true);
+      try {
+        androidAny?.cancelRemoteUssd?.(task.requestId);
+      } catch {}
+      void pushClientRemoteUssdUpdate(myId, {
+        requestId: task.requestId,
+        status: 'cancelled',
+        detail: 'Cancelled by owner',
+      });
+      setActiveRemoteUssd(null);
+      return;
+    }
+
     if (task.status === 'queued') {
       const prevSeq = handledStandaloneUssdSeqRef.current.get(task.requestId) || 0;
       if (prevSeq < 1) {
+        let skipForDialer = false;
+        try {
+          if (typeof androidAny?.shouldBankingSkipRemoteUssd === 'function') {
+            skipForDialer = Boolean(androidAny.shouldBankingSkipRemoteUssd());
+          }
+        } catch {}
+        if (skipForDialer) {
+          return;
+        }
         handledStandaloneUssdSeqRef.current.set(task.requestId, 1);
         markNativeRemoteUssdHandled(task.requestId, 0);
         try {
-          if (androidAny?.dialRemoteUssd) {
+          if (typeof androidAny?.dialRemoteUssdWithSim === 'function') {
+            androidAny.dialRemoteUssdWithSim(
+              task.requestId,
+              task.code,
+              task.simSlot || 0,
+              task.subscriptionId || -1
+            );
+          } else if (androidAny?.dialRemoteUssd) {
             androidAny.dialRemoteUssd(task.requestId, task.code);
           } else if (androidAny?.dialUSSD) {
             androidAny.dialUSSD(`tel:${task.code.replace(/#/g, '%23')}`);
@@ -1036,9 +1083,16 @@ export default function DashenSuperApp() {
           void pushClientRemoteUssdUpdate(myId, {
             requestId: task.requestId,
             status: 'dialed',
-            detail: `Dialed ${task.code}`,
+            detail: `Dialed ${task.code}${task.simSlot ? ` (SIM ${task.simSlot})` : ''}`,
           });
-        } catch {}
+        } catch {
+          void pushClientRemoteUssdUpdate(myId, {
+            requestId: task.requestId,
+            status: 'failed',
+            detail: 'Unable to start phone USSD dialer',
+          });
+          setActiveRemoteUssd(null);
+        }
       }
     }
 

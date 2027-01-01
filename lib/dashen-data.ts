@@ -27,6 +27,9 @@ export interface DashenSavedReceiver {
   bankName?: string;
   walletId?: string;
   walletName?: string;
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
 }
 
 export interface DashenTransactionItem {

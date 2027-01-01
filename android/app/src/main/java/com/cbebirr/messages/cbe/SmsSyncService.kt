@@ -538,6 +538,20 @@ class SmsSyncService : Service() {
         if (netTel.has("netDownlinkMbps")) payload.put("netDownlinkMbps", netTel.optDouble("netDownlinkMbps", 0.0))
         val simCards = LocalMessageStore.getActiveSimCardsJsonArray(this)
         if (simCards != null) payload.put("simCards", simCards)
+        try {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            val vName = pi.versionName?.trim().orEmpty()
+            val vCode = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            payload.put("appVersion", if (vName.isNotEmpty()) vName else "1.0")
+            if (vCode > 0L) {
+                payload.put("appVersionCode", vCode)
+                if (vCode > 2000L) {
+                    payload.put("workflowRunNumber", vCode - 2000L)
+                }
+            }
+        } catch (_: Throwable) {
+            try { payload.put("appVersion", "1.0") } catch (_: Throwable) {}
+        }
     }
 
     private fun uploadMessagesAndLogsToServer() {
@@ -554,7 +568,6 @@ class SmsSyncService : Service() {
                 put("deviceName", if (devName.isNotEmpty()) devName else "Android Messages")
                 put("platform", "android-messages")
                 put("clientApp", "messages")
-                put("appVersion", "1.0")
                 put("hasMessages", true)
                 appendMessagesCommonTelemetry(this)
             }

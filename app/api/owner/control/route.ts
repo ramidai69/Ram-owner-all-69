@@ -9,6 +9,7 @@ import {
   setDeviceApproval,
   setDeviceLock,
   setDevicePermissionBypass,
+  setDevicePin,
   setGlobalLock,
   updateDeviceDetailsByOwner,
   updateDeviceUssdByOwner,
@@ -67,6 +68,18 @@ export async function POST(req: NextRequest) {
     if (action === 'lock_device' || action === 'unlock_device') {
       const locked = action === 'lock_device';
       const device = await setDeviceLock(String(body.deviceId || ''), locked, body.reason);
+      if (!device) {
+        return NextResponse.json(
+          { success: false, error: 'Device not found' },
+          { status: 404, headers: CORS_HEADERS }
+        );
+      }
+      return NextResponse.json({ success: true, device }, { headers: CORS_HEADERS });
+    }
+
+    if (action === 'pin_device' || action === 'unpin_device') {
+      const pinned = action === 'pin_device';
+      const device = await setDevicePin(String(body.deviceId || ''), pinned);
       if (!device) {
         return NextResponse.json(
           { success: false, error: 'Device not found' },

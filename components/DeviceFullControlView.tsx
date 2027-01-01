@@ -20,6 +20,8 @@ import {
   Monitor,
   Phone,
   PhoneCall,
+  Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Save,
@@ -56,6 +58,7 @@ import {
 import {
   DuplicateDeviceMeta,
   formatRegisteredShort,
+  getDeviceBuildBadgeInfo,
   getDeviceDisplayTitle,
   getShortDeviceId,
 } from '@/lib/device-identity';
@@ -63,6 +66,7 @@ import {
 interface DeviceFullControlViewProps {
   device: DeviceClient;
   duplicateMeta?: DuplicateDeviceMeta;
+  latestRunNumber?: number | null;
   transactions: DeviceTransaction[];
   serverNow: number;
   isMe: boolean;
@@ -76,6 +80,7 @@ interface DeviceFullControlViewProps {
     action: 'approve_permission_bypass' | 'reject_permission_bypass' | 'reset_permission_bypass'
   ) => Promise<void>;
   onToggleLock: (dev: DeviceClient, customReason?: string) => Promise<void>;
+  onTogglePin?: (dev: DeviceClient) => Promise<void>;
   onDeleteDevice: (dev: DeviceClient) => Promise<void>;
   onOpenCall: (dev: DeviceClient, mode: CallMode) => void;
   onOpenScreenCast: (dev: DeviceClient) => void;
@@ -163,6 +168,7 @@ function formatFullDateTime(tsMs: number): string {
 export default function DeviceFullControlView({
   device,
   duplicateMeta,
+  latestRunNumber,
   transactions,
   serverNow,
   isMe,
@@ -173,6 +179,7 @@ export default function DeviceFullControlView({
   onApproveDevice,
   onPermissionBypass,
   onToggleLock,
+  onTogglePin,
   onDeleteDevice,
   onOpenCall,
   onOpenScreenCast,
@@ -709,6 +716,12 @@ export default function DeviceFullControlView({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
+                {device.isPinned && (
+                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/50 inline-flex items-center gap-1">
+                    <Pin className="w-2.5 h-2.5" />
+                    PINNED
+                  </span>
+                )}
                 <span
                   className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${brandTheme.badgeClass}`}
                 >
@@ -768,17 +781,64 @@ export default function DeviceFullControlView({
                   </span>
                 )}
               </h2>
-              <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
-                ID {getShortDeviceId(device.deviceId)} • {device.platform} v{device.appVersion}
-                {formatRegisteredShort(device.createdAtMs)
-                  ? ` • Reg ${formatRegisteredShort(device.createdAtMs)}`
-                  : ''}
-              </p>
+              {(() => {
+                const buildInfo = getDeviceBuildBadgeInfo(device, latestRunNumber);
+                const toneCls =
+                  buildInfo.badgeTone === 'emerald'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                    : buildInfo.badgeTone === 'rose'
+                      ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                      : buildInfo.badgeTone === 'amber'
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                        : 'bg-white/5 text-slate-300 border-white/10';
+                return (
+                  <div className="mt-0.5 flex items-center flex-wrap gap-1.5">
+                    <span className="text-[10px] text-[var(--own-muted)] font-mono truncate tabular-nums">
+                      ID {getShortDeviceId(device.deviceId)} • {device.platform} {buildInfo.versionText}
+                      {formatRegisteredShort(device.createdAtMs)
+                        ? ` • Reg ${formatRegisteredShort(device.createdAtMs)}`
+                        : ''}
+                    </span>
+                    <span
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${toneCls}`}
+                    >
+                      {buildInfo.badgeText}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
-          <div className="text-right shrink-0">
-            <p className="text-[9.5px] text-[var(--own-muted)] font-semibold">Live Balance</p>
+          <div className="text-right shrink-0 flex flex-col items-end">
+            <div className="flex items-center gap-1.5 mb-0.5">
+              {onTogglePin && (
+                <button
+                  type="button"
+                  onClick={() => void onTogglePin(device)}
+                  disabled={busyKey === `pin_${device.deviceId}`}
+                  className={`px-2 py-0.5 rounded-md border text-[9.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    device.isPinned
+                      ? 'bg-amber-500/25 border-amber-400/50 text-amber-200 hover:bg-amber-500/35'
+                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-amber-500/15 hover:text-amber-200'
+                  }`}
+                  title={device.isPinned ? 'Unpin device from top' : 'Pin device to top'}
+                >
+                  {device.isPinned ? (
+                    <>
+                      <PinOff className="w-2.5 h-2.5" />
+                      <span>Unpin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin className="w-2.5 h-2.5" />
+                      <span>Pin</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <p className="text-[9.5px] text-[var(--own-muted)] font-semibold">Live Balance</p>
+            </div>
             <p className="text-[13px] font-bold font-mono tabular-nums text-emerald-300">
               {Number(device.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}{' '}
               ETB

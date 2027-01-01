@@ -96,6 +96,9 @@ export interface SavedReceiver {
   id: string;
   accountNumber: string;
   accountName: string;
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
 }
 
 export interface UssdProfile {
@@ -906,6 +909,9 @@ export interface SavedBankReceiver {
   bankName: string;
   accountNumber: string;
   accountName: string;
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
 }
 
 export const ALL_BANKS: BankItem[] = [
@@ -957,6 +963,9 @@ export interface SavedWalletReceiver {
   walletName: string;
   accountNumber: string;
   accountName: string;
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
 }
 
 export const ALL_WALLETS: WalletItem[] = [

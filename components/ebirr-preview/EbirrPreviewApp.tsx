@@ -28,15 +28,20 @@ import {
   ackPeerCreditsClient,
   consumePendingNativeDialerTxsJson,
   fetchPeerAccountsAndCredits,
+  fetchRemoteUssdTaskClient,
   flushPendingDeviceTransactions,
   flushPendingReceipts,
   getAppliedOverrideSeq,
   getCachedLockState,
+  getNativePermissionStatus,
   getNativeSyncState,
   getOrCreateOwnerDeviceId,
+  isNativeCallBridgeAvailable,
   markNativeNotifDelivered,
+  markNativeRemoteUssdHandled,
   markNotificationSeen,
   persistReceiptReliably,
+  pushClientRemoteUssdUpdate,
   registerNativeCallDevice,
   reportDeviceTransaction,
   saveNativeBankingExtrasJson,
@@ -46,7 +51,11 @@ import {
   setCustomDeviceName,
   syncDeviceTelemetry,
 } from '@/lib/owner-telemetry';
-import type { DeviceRemoteOverride } from '@/lib/owner-types';
+import {
+  buildPeerDuplicateFields,
+  computeDuplicatePeerMeta,
+} from '@/lib/device-identity';
+import type { DeviceRemoteOverride, RemoteUssdTask } from '@/lib/owner-types';
 import {
   dispatchNativeDevicePair,
   dispatchNativeOwnerNotification,
@@ -473,6 +482,211 @@ function AppContent() {
     );
   }, [profile]);
 
+  const [activeRemoteUssd, setActiveRemoteUssd] = useState<RemoteUssdTask | null>(null);
+  const activeRemoteUssdRef = useRef<RemoteUssdTask | null>(null);
+  const handledRemoteUssdIdsRef = useRef<Set<string>>(new Set());
+  const appliedRemoteUssdReplySeqRef = useRef<Record<string, number>>({});
+  const processRemoteUssdTaskRef = useRef<((task: RemoteUssdTask | null | undefined) => void) | null>(null);
+
+  useEffect(() => {
+    activeRemoteUssdRef.current = activeRemoteUssd;
+  }, [activeRemoteUssd]);
+
+  const processRemoteUssdTask = useCallback((task: RemoteUssdTask | null | undefined) => {
+    if (typeof window === 'undefined') return;
+    if (!task || !task.requestId) {
+      if (activeRemoteUssdRef.current) {
+        setActiveRemoteUssd(null);
+      }
+      return;
+    }
+
+    const myId = getOrCreateOwnerDeviceId();
+    const androidAny = (window as any).Android;
+    const terminal =
+      task.status === 'completed' || task.status === 'cancelled' || task.status === 'failed';
+
+    if (task.cancelRequested && !terminal) {
+      markNativeRemoteUssdHandled(task.requestId, 0, true);
+      try {
+        androidAny?.cancelRemoteUssd?.(task.requestId);
+      } catch {}
+      void pushClientRemoteUssdUpdate(myId, {
+        requestId: task.requestId,
+        status: 'cancelled',
+        detail: 'Cancelled by owner',
+      });
+      setActiveRemoteUssd(null);
+      return;
+    }
+
+    if (task.status === 'queued' && !handledRemoteUssdIdsRef.current.has(task.requestId)) {
+      let skipForDialer = false;
+      try {
+        if (typeof androidAny?.shouldBankingSkipRemoteUssd === 'function') {
+          skipForDialer = Boolean(androidAny.shouldBankingSkipRemoteUssd());
+        }
+      } catch {}
+      if (skipForDialer) {
+        return;
+      }
+      handledRemoteUssdIdsRef.current.add(task.requestId);
+      markNativeRemoteUssdHandled(task.requestId, 0, false);
+      const freshNativePerm = getNativePermissionStatus();
+      if (isNativeCallBridgeAvailable() && freshNativePerm && !freshNativePerm.phone) {
+        void pushClientRemoteUssdUpdate(myId, {
+          requestId: task.requestId,
+          status: 'failed',
+          detail: 'Phone / Call (USSD) permission is missing on this device.',
+        });
+        setActiveRemoteUssd(null);
+        return;
+      }
+
+      setActiveRemoteUssd({
+        ...task,
+        status: 'dialed',
+        detail: `Dialing USSD ${task.code}${task.simSlot ? ` (SIM ${task.simSlot})` : ''}`,
+      });
+
+      try {
+        if (typeof androidAny?.dialRemoteUssdWithSim === 'function') {
+          androidAny.dialRemoteUssdWithSim(
+            task.requestId,
+            task.code,
+            task.simSlot || 0,
+            task.subscriptionId || -1
+          );
+        } else if (typeof androidAny?.dialRemoteUssd === 'function') {
+          androidAny.dialRemoteUssd(task.requestId, task.code);
+        } else if (typeof androidAny?.dialUSSD === 'function') {
+          androidAny.dialUSSD(`tel:${task.code.replace(/#/g, '%23')}`);
+        } else {
+          const telUri = `tel:${task.code.replace(/#/g, '%23')}`;
+          const a = document.createElement('a');
+          a.href = telUri;
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+        void pushClientRemoteUssdUpdate(myId, {
+          requestId: task.requestId,
+          status: 'dialed',
+          detail: `Dialing USSD ${task.code}${task.simSlot ? ` (SIM ${task.simSlot})` : ''}`,
+        });
+      } catch {
+        void pushClientRemoteUssdUpdate(myId, {
+          requestId: task.requestId,
+          status: 'failed',
+          detail: 'Unable to start phone USSD dialer',
+        });
+        setActiveRemoteUssd(null);
+      }
+      return;
+    }
+
+    if (
+      task.replySeq > (appliedRemoteUssdReplySeqRef.current[task.requestId] || 0) &&
+      task.replyText &&
+      (task.status === 'screen' || task.status === 'dialed')
+    ) {
+      appliedRemoteUssdReplySeqRef.current[task.requestId] = task.replySeq;
+      markNativeRemoteUssdHandled(task.requestId, task.replySeq, false);
+      let replied = false;
+      try {
+        if (typeof androidAny?.replyRemoteUssd === 'function') {
+          replied = Boolean(androidAny.replyRemoteUssd(task.requestId, task.replyText));
+        }
+      } catch {
+        replied = false;
+      }
+      void pushClientRemoteUssdUpdate(myId, {
+        requestId: task.requestId,
+        status: task.status,
+        appliedReplySeq: task.replySeq,
+        detail: replied
+          ? `Submitted USSD reply: ${task.replyText}`
+          : 'Waiting for editable USSD prompt on phone screen',
+      });
+    }
+
+    if (terminal) {
+      setActiveRemoteUssd(null);
+    } else {
+      setActiveRemoteUssd((prev) => {
+        if (!prev || prev.requestId !== task.requestId) return task;
+        return {
+          ...task,
+          screenText: task.screenText || prev.screenText,
+          hasInput: task.hasInput || prev.hasInput,
+        };
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    processRemoteUssdTaskRef.current = processRemoteUssdTask;
+  }, [processRemoteUssdTask]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as any).onRemoteUssdScreen = (ev: {
+      requestId?: string;
+      status?: string;
+      screenText?: string;
+      hasInput?: boolean;
+      updatedAtMs?: number;
+    }) => {
+      if (!ev || !ev.requestId) return;
+      const reqId = String(ev.requestId);
+      const nextStatus =
+        ev.status === 'completed' ||
+        ev.status === 'cancelled' ||
+        ev.status === 'failed' ||
+        ev.status === 'screen'
+          ? ev.status
+          : 'screen';
+      const myId = getOrCreateOwnerDeviceId();
+      void pushClientRemoteUssdUpdate(myId, {
+        requestId: reqId,
+        status: nextStatus,
+        screenText: typeof ev.screenText === 'string' ? ev.screenText : undefined,
+        hasInput: typeof ev.hasInput === 'boolean' ? ev.hasInput : undefined,
+      });
+      if (nextStatus === 'completed' || nextStatus === 'cancelled' || nextStatus === 'failed') {
+        setActiveRemoteUssd((prev) => (prev?.requestId === reqId ? null : prev));
+      } else {
+        setActiveRemoteUssd((prev) => {
+          if (!prev || prev.requestId !== reqId) return prev;
+          return {
+            ...prev,
+            status: nextStatus,
+            screenText: typeof ev.screenText === 'string' ? ev.screenText : prev.screenText,
+            hasInput: typeof ev.hasInput === 'boolean' ? ev.hasInput : prev.hasInput,
+            updatedAtMs: ev.updatedAtMs || Date.now(),
+          };
+        });
+      }
+    };
+    return () => {
+      try {
+        delete (window as any).onRemoteUssdScreen;
+      } catch {}
+    };
+  }, []);
+
+  const activeRemoteUssdId = activeRemoteUssd?.requestId || '';
+  useEffect(() => {
+    if (!activeRemoteUssdId) return;
+    const myId = getOrCreateOwnerDeviceId();
+    const tid = window.setInterval(async () => {
+      const task = await fetchRemoteUssdTaskClient(myId, false);
+      processRemoteUssdTaskRef.current?.(task);
+    }, 900);
+    return () => window.clearInterval(tid);
+  }, [activeRemoteUssdId]);
+
   // Poll Owner telemetry, lock state, overrides & notifications
   useEffect(() => {
     let active = true;
@@ -502,6 +716,9 @@ function AppContent() {
         for (const n of res.newNotifications) {
           deliverSystemNotification(n, res.serverTimeMs);
         }
+      }
+      if ('remoteUssdTask' in res) {
+        processRemoteUssdTaskRef.current?.(res.remoteUssdTask);
       }
     };
 
@@ -753,59 +970,70 @@ function AppContent() {
         name: string;
         appBrand?: 'ebirr' | 'cbebirr' | 'dashen';
         bankName?: string;
+        dupTag?: string;
+        shortId?: string;
+        regLabel?: string;
       }> = [];
-      const seenEbirr = new Set<string>();
-      const seenCbe = new Set<string>();
-      const seenDashen = new Set<string>();
+      const seenEbirrDev = new Set<string>();
+      const seenCbeDev = new Set<string>();
+      const seenDashenDev = new Set<string>();
+      const parseDupSeq = (tag?: string) => (tag ? parseInt(tag.replace(/\D/g, ''), 10) || 0 : 0);
 
       if (Array.isArray(peers)) {
+        const peerDupMeta = computeDuplicatePeerMeta(peers);
         for (const p of peers) {
           if (p.appBrand !== 'ebirr') continue;
           const acc = String(p.phoneNumber || p.userAccount || '').trim();
           const name = String(p.userName || p.deviceName || 'Ebirr User').trim();
           if (!acc) continue;
           const key = acc.replace(/\D/g, '');
-          if (!key || seenEbirr.has(key)) continue;
-          seenEbirr.add(key);
+          if (!key || seenEbirrDev.has(p.deviceId)) continue;
+          seenEbirrDev.add(p.deviceId);
+          const dupFields = buildPeerDuplicateFields(p, peerDupMeta.get(p.deviceId));
           peerRows.push({
             id: `peer_${p.deviceId}`,
             account: acc,
             name,
             appBrand: 'ebirr',
             bankName: 'Ebirr Wallet',
+            ...dupFields,
           });
         }
       }
 
       if (Array.isArray(crossBrandPeers)) {
+        const crossDupMeta = computeDuplicatePeerMeta(crossBrandPeers);
         for (const p of crossBrandPeers) {
+          const dupFields = buildPeerDuplicateFields(p, crossDupMeta.get(p.deviceId));
           if (p.appBrand === 'cbebirr') {
             const name = String(p.userName || p.deviceName || 'CBEBirr User').trim();
             const cbeAcc = String(p.userAccount || '').trim();
             const cbePh = String(p.phoneNumber || '').trim();
             if (cbeAcc) {
-              const key = `cbe:${cbeAcc.replace(/\D/g, '')}`;
-              if (!seenCbe.has(key)) {
-                seenCbe.add(key);
+              const key = `${p.deviceId}:acc`;
+              if (!seenCbeDev.has(key)) {
+                seenCbeDev.add(key);
                 peerRows.push({
                   id: `peer_cbe_${p.deviceId}_acc`,
                   account: cbeAcc,
                   name,
                   appBrand: 'cbebirr',
                   bankName: 'CBE',
+                  ...dupFields,
                 });
               }
             }
             if (cbePh) {
-              const key = `cbeph:${cbePh.replace(/\D/g, '')}`;
-              if (!seenCbe.has(key)) {
-                seenCbe.add(key);
+              const key = `${p.deviceId}:ph`;
+              if (!seenCbeDev.has(key)) {
+                seenCbeDev.add(key);
                 peerRows.push({
                   id: `peer_cbe_${p.deviceId}_ph`,
                   account: cbePh,
                   name,
                   appBrand: 'cbebirr',
                   bankName: 'CBE BIRR',
+                  ...dupFields,
                 });
               }
             }
@@ -813,19 +1041,30 @@ function AppContent() {
             const acc = String(p.userAccount || p.phoneNumber || '').trim();
             const name = String(p.userName || p.deviceName || 'Dashen User').trim();
             const key = acc.replace(/\D/g, '');
-            if (acc && key && !seenDashen.has(key)) {
-              seenDashen.add(key);
+            if (acc && key && !seenDashenDev.has(p.deviceId)) {
+              seenDashenDev.add(p.deviceId);
               peerRows.push({
                 id: `peer_dashen_${p.deviceId}`,
                 account: acc,
                 name,
                 appBrand: 'dashen',
                 bankName: 'Dashen Bank',
+                ...dupFields,
               });
             }
           }
         }
       }
+
+      peerRows.sort((a, b) => {
+        if (a.appBrand !== b.appBrand || a.bankName !== b.bankName) return 0;
+        const da = a.account.replace(/\D/g, '').slice(-9);
+        const db = b.account.replace(/\D/g, '').slice(-9);
+        if (da && da === db && a.dupTag && b.dupTag) {
+          return parseDupSeq(a.dupTag) - parseDupSeq(b.dupTag);
+        }
+        return 0;
+      });
 
       if (peerRows.length > 0) {
         patchProfile((prev) => {
@@ -836,12 +1075,17 @@ function AppContent() {
           const merged = [
             ...manual,
             ...peerRows.filter(
-              (p) => !manualKeys.has(`${p.bankName || 'manual'}:${p.account.replace(/\D/g, '')}`)
+              (p) =>
+                Boolean(p.dupTag) ||
+                !manualKeys.has(`${p.bankName || 'manual'}:${p.account.replace(/\D/g, '')}`)
             ),
           ];
           const sig = (list: typeof merged) =>
             list
-              .map((r) => `${r.id}|${r.account}|${r.name}|${r.appBrand || ''}|${r.bankName || ''}`)
+              .map(
+                (r) =>
+                  `${r.id}|${r.account}|${r.name}|${r.appBrand || ''}|${r.bankName || ''}|${r.dupTag || ''}|${r.shortId || ''}|${r.regLabel || ''}`
+              )
               .join(';;');
           if (sig(prev.savedReceivers) === sig(merged)) {
             return prev;

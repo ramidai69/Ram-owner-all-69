@@ -15,6 +15,7 @@ import {
   updateBackupHost,
   updateExtraDatabase,
 } from '@/lib/runtime-settings';
+import { runServerEnvDiagnostics } from '@/lib/server-env-diagnostics';
 
 export const dynamic = 'force-dynamic';
 
@@ -237,6 +238,15 @@ export async function POST(req: NextRequest) {
           report: result.report,
           persisted: result.persisted,
         },
+        { headers: CORS_HEADERS }
+      );
+    }
+
+    if (action === 'check_env_diagnostics') {
+      await loadRuntimeVariables(false);
+      const diagnostics = await runServerEnvDiagnostics();
+      return NextResponse.json(
+        { success: true, diagnostics },
         { headers: CORS_HEADERS }
       );
     }

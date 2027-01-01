@@ -686,9 +686,23 @@ export function EbirrToCbeScreen({ onBack, onSubmit }: EbirrToCbeScreenProps) {
                     }}
                     className="flex w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-left active:bg-green-50 cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-bold text-gray-900">{item.name}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate text-sm font-bold text-gray-900">{item.name}</span>
+                        {item.dupTag && (
+                          <span className="shrink-0 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                            {item.dupTag}
+                          </span>
+                        )}
+                      </div>
                       <div className="truncate text-xs font-mono text-gray-600">{item.account}</div>
+                      {(item.shortId || item.regLabel) && (
+                        <div className="truncate text-[9px] font-mono text-gray-400">
+                          {item.shortId ? `ID ${item.shortId}` : ''}
+                          {item.shortId && item.regLabel ? ' • ' : ''}
+                          {item.regLabel || ''}
+                        </div>
+                      )}
                     </div>
                     <span className="ml-2 shrink-0 rounded bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-[#7a1c7d]">
                       CBE

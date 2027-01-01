@@ -14,6 +14,7 @@ const createNextConfig = (phase: string): NextConfig => ({
   env: {
     NEXT_PUBLIC_APP_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || '',
     NEXT_PUBLIC_VERCEL_DEPLOYMENT_ID: process.env.VERCEL_DEPLOYMENT_ID || '',
+    NEXT_PUBLIC_GITHUB_RUN_NUMBER: process.env.GITHUB_RUN_NUMBER || '',
   },
   async headers() {
     return [

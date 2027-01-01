@@ -248,6 +248,8 @@ export async function POST(req: NextRequest) {
       deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
       platform: platformStr || undefined,
       appVersion: typeof body.appVersion === 'string' ? body.appVersion : undefined,
+      appVersionCode: typeof body.appVersionCode === 'number' ? body.appVersionCode : undefined,
+      workflowRunNumber: typeof body.workflowRunNumber === 'number' ? body.workflowRunNumber : undefined,
       checkOnly: true,
       clientApp: inferredClientApp,
       hasDialer: typeof body.hasDialer === 'boolean' ? body.hasDialer : undefined,

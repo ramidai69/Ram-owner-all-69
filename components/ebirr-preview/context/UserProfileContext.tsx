@@ -14,6 +14,9 @@ export interface SavedReceiver {
   name: string;
   appBrand?: 'ebirr' | 'cbebirr' | 'dashen';
   bankName?: string;
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
 }
 
 export interface UserProfile {
@@ -60,6 +63,15 @@ function normalizeReceivers(raw: unknown): SavedReceiver[] {
         : {}),
       ...(typeof obj.bankName === 'string' && obj.bankName.trim()
         ? { bankName: obj.bankName.trim() }
+        : {}),
+      ...(typeof obj.dupTag === 'string' && obj.dupTag.trim()
+        ? { dupTag: obj.dupTag.trim() }
+        : {}),
+      ...(typeof obj.shortId === 'string' && obj.shortId.trim()
+        ? { shortId: obj.shortId.trim() }
+        : {}),
+      ...(typeof obj.regLabel === 'string' && obj.regLabel.trim()
+        ? { regLabel: obj.regLabel.trim() }
         : {}),
     });
   }

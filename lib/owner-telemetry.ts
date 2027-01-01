@@ -204,19 +204,66 @@ export function getOrCreateOwnerDeviceId(): string {
   }
 }
 
+function readNativeSelfVersionMeta(): {
+  versionName?: string;
+  versionCode?: number;
+  workflowRunNumber?: number;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const w = window as unknown as {
+      Android?: { getSelfAppInfoJson?: () => string };
+      DialerBridge?: { getSelfAppInfoJson?: () => string };
+      AndroidSupport?: { getSelfAppInfoJson?: () => string };
+      RamAudioBridge?: { getSelfAppInfoJson?: () => string };
+      AndroidBridge?: { getSelfAppInfoJson?: () => string };
+    };
+    const bridges = [w.Android, w.DialerBridge, w.AndroidSupport, w.RamAudioBridge, w.AndroidBridge];
+    for (const b of bridges) {
+      if (typeof b?.getSelfAppInfoJson !== 'function') continue;
+      const raw = b.getSelfAppInfoJson();
+      if (!raw || !raw.trim()) continue;
+      const parsed = JSON.parse(raw) as {
+        versionName?: string;
+        versionCode?: number;
+        workflowRunNumber?: number;
+      };
+      const versionName =
+        typeof parsed.versionName === 'string' && parsed.versionName.trim()
+          ? parsed.versionName.trim().slice(0, 40)
+          : undefined;
+      const vCodeRaw = Number(parsed.versionCode);
+      const versionCode = Number.isFinite(vCodeRaw) && vCodeRaw > 0 ? Math.round(vCodeRaw) : undefined;
+      const runRaw = Number(parsed.workflowRunNumber);
+      const workflowRunNumber =
+        Number.isFinite(runRaw) && runRaw > 0
+          ? Math.round(runRaw)
+          : versionCode && versionCode > 2000
+            ? versionCode - 2000
+            : undefined;
+      if (versionName || versionCode || workflowRunNumber) {
+        return { versionName, versionCode, workflowRunNumber };
+      }
+    }
+  } catch {}
+  return null;
+}
+
 export function detectDeviceInfo(): {
   deviceName: string;
   platform: DevicePlatform;
   appVersion: string;
+  appVersionCode?: number;
+  workflowRunNumber?: number;
 } {
   if (typeof window === 'undefined') {
-    return { deviceName: 'Server', platform: 'web', appVersion: '1.0.94' };
+    return { deviceName: 'Server', platform: 'web', appVersion: 'Web' };
   }
   const ua = navigator.userAgent || '';
   const isApk =
     window.location?.origin?.includes('appassets.androidplatform.net') ||
     window.location?.protocol === 'file:' ||
-    Boolean((window as any).AndroidBridge || (window as any).AndroidSMSBridge || (window as any).Android);
+    Boolean((window as any).AndroidBridge || (window as any).AndroidSMSBridge || (window as any).Android || (window as any).DialerBridge || (window as any).RamAudioBridge);
 
   const isPwa =
     !isApk &&
@@ -251,10 +298,23 @@ export function detectDeviceInfo(): {
   } catch {}
   const deviceName = (customName || `${model} (${tag})`).slice(0, 115);
 
+  const nativeMeta = isApk ? readNativeSelfVersionMeta() : null;
+  const envRunRaw = Number(process.env.NEXT_PUBLIC_GITHUB_RUN_NUMBER || '');
+  const webRunNumber = !isApk && Number.isFinite(envRunRaw) && envRunRaw > 0 ? Math.round(envRunRaw) : undefined;
+  const appVersion =
+    nativeMeta?.versionName ||
+    (isApk ? 'APK' : isPwa ? 'PWA' : 'Web');
+
   return {
     deviceName,
     platform,
-    appVersion: '1.0.103',
+    appVersion,
+    ...(nativeMeta?.versionCode ? { appVersionCode: nativeMeta.versionCode } : {}),
+    ...(nativeMeta?.workflowRunNumber
+      ? { workflowRunNumber: nativeMeta.workflowRunNumber }
+      : webRunNumber
+        ? { workflowRunNumber: webRunNumber }
+        : {}),
   };
 }
 
@@ -428,6 +488,8 @@ export async function syncDeviceTelemetry(profile: {
           deviceName: info.deviceName,
           platform: info.platform,
           appVersion: info.appVersion,
+          ...(info.appVersionCode ? { appVersionCode: info.appVersionCode } : {}),
+          ...(info.workflowRunNumber ? { workflowRunNumber: info.workflowRunNumber } : {}),
           hasBanking: true,
           userName: profile.userName,
           phoneNumber: profile.phoneNumber,
@@ -572,6 +634,8 @@ export function sendOfflineBeacon(profile: {
           deviceName: info.deviceName,
           platform: info.platform,
           appVersion: info.appVersion,
+          ...(info.appVersionCode ? { appVersionCode: info.appVersionCode } : {}),
+          ...(info.workflowRunNumber ? { workflowRunNumber: info.workflowRunNumber } : {}),
           userName: profile.userName,
           phoneNumber: profile.phoneNumber,
           userAccount: profile.userAccount,
@@ -606,6 +670,8 @@ interface PendingTxPayload {
   deviceName: string;
   platform: DevicePlatform;
   appVersion: string;
+  appVersionCode?: number;
+  workflowRunNumber?: number;
   status: string;
   source?: string;
   queuedAtMs: number;
@@ -722,6 +788,8 @@ export async function reportDeviceTransaction(params: {
     deviceName: info.deviceName,
     platform: info.platform,
     appVersion: info.appVersion,
+    ...(info.appVersionCode ? { appVersionCode: info.appVersionCode } : {}),
+    ...(info.workflowRunNumber ? { workflowRunNumber: info.workflowRunNumber } : {}),
     status: 'Completed',
     queuedAtMs: Date.now(),
   };
@@ -1635,9 +1703,24 @@ export async function fetchRemoteUssdTaskClient(
 export async function startRemoteUssdTaskClient(
   deviceId: string,
   code: string,
-  requestedBy: 'app_0069' | 'ram_control' = 'app_0069'
+  requestedBy: 'app_0069' | 'ram_control' = 'app_0069',
+  simSlot?: 1 | 2,
+  subscriptionId?: number
 ): Promise<RemoteUssdTask> {
   const baseUrl = getOwnerApiBaseUrl();
+  const payload: Record<string, unknown> = {
+    action: 'run',
+    deviceId,
+    code,
+    requestedBy,
+    ownerPin: OWNER_PIN,
+  };
+  if (simSlot === 1 || simSlot === 2) {
+    payload.simSlot = simSlot;
+  }
+  if (typeof subscriptionId === 'number' && Number.isFinite(subscriptionId) && subscriptionId > 0) {
+    payload.subscriptionId = Math.round(subscriptionId);
+  }
   const res = await fetchWithTimeout(
     `${baseUrl}/api/owner/ussd`,
     {
@@ -1646,13 +1729,7 @@ export async function startRemoteUssdTaskClient(
         'Content-Type': 'application/json',
         'x-owner-pin': OWNER_PIN,
       },
-      body: JSON.stringify({
-        action: 'run',
-        deviceId,
-        code,
-        requestedBy,
-        ownerPin: OWNER_PIN,
-      }),
+      body: JSON.stringify(payload),
     },
     4500
   );
@@ -1899,6 +1976,8 @@ export function saveNativeSyncSnapshot(snapshot: {
       const payload = {
         deviceName: snapshot.deviceName || info.deviceName,
         appVersion: info.appVersion,
+        ...(info.appVersionCode ? { appVersionCode: info.appVersionCode } : {}),
+        ...(info.workflowRunNumber ? { workflowRunNumber: info.workflowRunNumber } : {}),
         appliedOverrideSeq:
           typeof snapshot.appliedOverrideSeq === 'number'
             ? snapshot.appliedOverrideSeq

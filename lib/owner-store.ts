@@ -33,6 +33,7 @@ import {
   SupportSessionStatus,
   TransferUssdProfile,
   UssdRunnerApp,
+  deriveWorkflowRunNumber,
   isDeviceOnline,
 } from './owner-types';
 import {
@@ -61,6 +62,7 @@ import {
   buildEbirrReceiptUrl,
   formatEbirrEatTimestamp,
 } from './ebirr-receipt-mapper';
+import { computeDuplicateDeviceMeta } from './device-identity';
 
 const LOCAL_STORE_FILE = '/tmp/.owner_control_store.json';
 const SYSTEM_OWNER_ID = 'system_owner';
@@ -419,6 +421,10 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
   const netRttRaw = d.netRttMs !== undefined ? Number(d.netRttMs) : NaN;
   const netUpdatedRaw = d.netUpdatedAtMs !== undefined ? Number(d.netUpdatedAtMs) : NaN;
   const resolvedBrand = normalizeAppBrand(d.appBrand, id);
+  const rawVersionCode = d.appVersionCode !== undefined ? Number(d.appVersionCode) : NaN;
+  const appVersionCode =
+    Number.isFinite(rawVersionCode) && rawVersionCode > 0 ? Math.round(rawVersionCode) : undefined;
+  const workflowRunNumber = deriveWorkflowRunNumber(appVersionCode, d.workflowRunNumber);
   return {
     deviceId: id,
     ...(resolvedBrand ? { appBrand: resolvedBrand } : {}),
@@ -428,6 +434,8 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
       ? d.platform
       : 'web') as DevicePlatform,
     appVersion: clampStr(d.appVersion, 40, '1.0.103'),
+    ...(appVersionCode ? { appVersionCode } : {}),
+    ...(workflowRunNumber ? { workflowRunNumber } : {}),
     userName: clampStr(d.userName, 120, ''),
     phoneNumber: clampStr(d.phoneNumber, 32, ''),
     userAccount: clampStr(d.userAccount, 64, ''),
@@ -454,6 +462,13 @@ function hydrateDeviceDoc(d: Record<string, unknown>, id: string): DeviceClient 
     appliedOverrideSeq: Math.max(0, Math.round(safeNum(d.appliedOverrideSeq, 0))),
     isLocked: Boolean(d.isLocked),
     lockReason: clampStr(d.lockReason, 240, ''),
+    ...(d.isPinned !== undefined ? { isPinned: Boolean(d.isPinned) } : {}),
+    ...(Number.isFinite(Number(d.pinnedAtMs)) && Number(d.pinnedAtMs) > 0
+      ? { pinnedAtMs: Math.round(Number(d.pinnedAtMs)) }
+      : {}),
+    ...(Number.isFinite(Number(d.pinUpdatedAtMs)) && Number(d.pinUpdatedAtMs) > 0
+      ? { pinUpdatedAtMs: Math.round(Number(d.pinUpdatedAtMs)) }
+      : {}),
     approvalStatus: remoteStatus,
     permissionBypassStatus: remotePermBypass,
     supportNumber: isValidSupportNumber(d.supportNumber) ? String(d.supportNumber).trim() : undefined,
@@ -898,12 +913,25 @@ function mergeDeviceLockFields(local: DeviceClient | undefined, remote: DeviceCl
     remote.isMessagesLocked,
     remote.messagesLockUpdatedAtMs
   );
+  const pinPick = pickLock(
+    local.isPinned,
+    local.pinUpdatedAtMs,
+    remote.isPinned,
+    remote.pinUpdatedAtMs
+  );
+  const pinnedAtMs =
+    (Number(local.pinUpdatedAtMs) || 0) > (Number(remote.pinUpdatedAtMs) || 0)
+      ? local.pinnedAtMs
+      : remote.pinnedAtMs ?? local.pinnedAtMs;
 
   return {
     ...remote,
     isLocked: mainLock.val,
     lockReason: mainReason,
     ...(mainLock.ts ? { lockUpdatedAtMs: mainLock.ts } : {}),
+    ...(pinPick.val !== undefined ? { isPinned: Boolean(pinPick.val) } : {}),
+    ...(pinnedAtMs ? { pinnedAtMs } : {}),
+    ...(pinPick.ts ? { pinUpdatedAtMs: pinPick.ts } : {}),
     ...(dialerLock.val !== undefined ? { isDialerLocked: dialerLock.val } : {}),
     ...(dialerLock.ts ? { dialerLockUpdatedAtMs: dialerLock.ts } : {}),
     ...(messagesLock.val !== undefined ? { isMessagesLocked: messagesLock.val } : {}),
@@ -955,6 +983,8 @@ export async function syncDeviceHeartbeat(input: {
   deviceName?: string;
   platform?: string;
   appVersion?: string;
+  appVersionCode?: number;
+  workflowRunNumber?: number;
   userName?: string;
   phoneNumber?: string;
   userAccount?: string;
@@ -1094,6 +1124,9 @@ export async function syncDeviceHeartbeat(input: {
         isLocked: mergedLocks.isLocked,
         lockReason: mergedLocks.lockReason,
         ...(mergedLocks.lockUpdatedAtMs ? { lockUpdatedAtMs: mergedLocks.lockUpdatedAtMs } : {}),
+        ...(mergedLocks.isPinned !== undefined ? { isPinned: mergedLocks.isPinned } : {}),
+        ...(mergedLocks.pinnedAtMs ? { pinnedAtMs: mergedLocks.pinnedAtMs } : {}),
+        ...(mergedLocks.pinUpdatedAtMs ? { pinUpdatedAtMs: mergedLocks.pinUpdatedAtMs } : {}),
         ...(mergedLocks.isDialerLocked !== undefined ? { isDialerLocked: mergedLocks.isDialerLocked } : {}),
         ...(mergedLocks.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: mergedLocks.dialerLockUpdatedAtMs } : {}),
         ...(mergedLocks.isMessagesLocked !== undefined ? { isMessagesLocked: mergedLocks.isMessagesLocked } : {}),
@@ -1212,6 +1245,25 @@ export async function syncDeviceHeartbeat(input: {
     if (incomingUssdRunner && prev?.ussdRunnerApp !== incomingUssdRunner) {
       metaPatch.ussdRunnerApp = incomingUssdRunner;
     }
+    const patchIncomingVCode =
+      typeof input.appVersionCode === 'number' && Number.isFinite(input.appVersionCode) && input.appVersionCode > 0
+        ? Math.round(input.appVersionCode)
+        : undefined;
+    const patchIncomingRun = deriveWorkflowRunNumber(patchIncomingVCode, input.workflowRunNumber);
+    const patchIsHelperOnly = resolvedClientApp === 'dialer' || resolvedClientApp === 'messages';
+    const allowVersionPatch = !patchIsHelperOnly || !prev?.hasBanking || !prev?.appVersionCode;
+    if (prev && allowVersionPatch) {
+      const cleanInVer = clampStr(input.appVersion, 40, '');
+      if (cleanInVer && prev.appVersion !== cleanInVer && (patchIncomingVCode || !prev.appVersionCode)) {
+        metaPatch.appVersion = cleanInVer;
+      }
+      if (patchIncomingVCode && prev.appVersionCode !== patchIncomingVCode) {
+        metaPatch.appVersionCode = patchIncomingVCode;
+      }
+      if (patchIncomingRun && prev.workflowRunNumber !== patchIncomingRun) {
+        metaPatch.workflowRunNumber = patchIncomingRun;
+      }
+    }
 
     // Deliver app-scoped pending actions ONLY to their matching app client (or legacy fallback)
     const rawDialerAct = prev?.pendingDialerAction || (prev?.pendingAction?.action === 'place_call' ? prev.pendingAction : null);
@@ -1322,13 +1374,20 @@ export async function syncDeviceHeartbeat(input: {
       prev = updatedPrev;
     } else if (!prev && (input.hasDialer || input.hasMessages)) {
       // Allow standalone Dialer or Messages APK to register a device even without Banking APK installed
+      const standaloneVersionCode =
+        typeof input.appVersionCode === 'number' && Number.isFinite(input.appVersionCode) && input.appVersionCode > 0
+          ? Math.round(input.appVersionCode)
+          : undefined;
+      const standaloneRunNumber = deriveWorkflowRunNumber(standaloneVersionCode, input.workflowRunNumber);
       const standaloneDevice: DeviceClient = {
         deviceId,
         deviceName: clampStr(input.deviceName, 120, 'Android Device'),
         platform: (['android-apk', 'web-pwa', 'web'].includes(String(input.platform))
           ? input.platform
           : 'android-apk') as DevicePlatform,
-        appVersion: clampStr(input.appVersion, 40, '1.0.103'),
+        appVersion: clampStr(input.appVersion, 40, '1.0'),
+        ...(standaloneVersionCode ? { appVersionCode: standaloneVersionCode } : {}),
+        ...(standaloneRunNumber ? { workflowRunNumber: standaloneRunNumber } : {}),
         userName: clampStr(input.userName, 120, ''),
         phoneNumber: clampStr(input.phoneNumber, 32, ''),
         userAccount: clampStr(input.userAccount, 64, ''),
@@ -1391,6 +1450,8 @@ export async function syncDeviceHeartbeat(input: {
         deviceName: standaloneDevice.deviceName,
         platform: standaloneDevice.platform,
         appVersion: standaloneDevice.appVersion,
+        ...(standaloneDevice.appVersionCode ? { appVersionCode: standaloneDevice.appVersionCode } : {}),
+        ...(standaloneDevice.workflowRunNumber ? { workflowRunNumber: standaloneDevice.workflowRunNumber } : {}),
         userName: standaloneDevice.userName,
         phoneNumber: standaloneDevice.phoneNumber,
         userAccount: standaloneDevice.userAccount,
@@ -1690,6 +1751,21 @@ export async function syncDeviceHeartbeat(input: {
     prev?.appBrand ||
     (deviceId.startsWith('dsh_') ? 'dashen' : deviceId.startsWith('ebr_') ? 'ebirr' : 'cbebirr');
 
+  const incomingVersionCode =
+    typeof input.appVersionCode === 'number' && Number.isFinite(input.appVersionCode) && input.appVersionCode > 0
+      ? Math.round(input.appVersionCode)
+      : undefined;
+  const incomingRunNumber = deriveWorkflowRunNumber(incomingVersionCode, input.workflowRunNumber);
+  const isHelperPollWithoutVersionMeta =
+    (input.clientApp === 'dialer' || input.clientApp === 'messages') &&
+    Boolean(prev?.hasBanking) &&
+    !incomingVersionCode;
+  const nextAppVersion = isHelperPollWithoutVersionMeta
+    ? (prev?.appVersion || '1.0.103')
+    : clampStr(input.appVersion, 40, prev?.appVersion || '1.0.103');
+  const nextAppVersionCode = incomingVersionCode || prev?.appVersionCode;
+  const nextWorkflowRunNumber = incomingRunNumber || prev?.workflowRunNumber || deriveWorkflowRunNumber(nextAppVersionCode);
+
   const nextDevice: DeviceClient = {
     deviceId,
     ...(nextAppBrand ? { appBrand: nextAppBrand } : {}),
@@ -1698,7 +1774,9 @@ export async function syncDeviceHeartbeat(input: {
     platform: (['android-apk', 'web-pwa', 'web'].includes(String(input.platform))
       ? input.platform
       : (prev?.platform || 'web')) as DevicePlatform,
-    appVersion: clampStr(input.appVersion, 40, prev?.appVersion || '1.0.103'),
+    appVersion: nextAppVersion,
+    ...(nextAppVersionCode ? { appVersionCode: nextAppVersionCode } : {}),
+    ...(nextWorkflowRunNumber ? { workflowRunNumber: nextWorkflowRunNumber } : {}),
     userName: nextUserName,
     phoneNumber: nextPhone,
     userAccount: nextAccount,
@@ -1717,6 +1795,9 @@ export async function syncDeviceHeartbeat(input: {
     appliedOverrideSeq: nextAppliedSeq,
     isLocked: prev?.isLocked ?? false,
     lockReason: prev?.lockReason || '',
+    ...(typeof prev?.isPinned === 'boolean' ? { isPinned: prev.isPinned } : {}),
+    ...(prev?.pinnedAtMs ? { pinnedAtMs: prev.pinnedAtMs } : {}),
+    ...(prev?.pinUpdatedAtMs ? { pinUpdatedAtMs: prev.pinUpdatedAtMs } : {}),
     approvalStatus: nextApprovalStatus,
     permissionBypassStatus: nextPermissionBypassStatus,
     supportNumber: assignedSupportNumber,
@@ -1788,6 +1869,8 @@ export async function syncDeviceHeartbeat(input: {
       ...(nextDevice.customName ? { customName: nextDevice.customName } : {}),
       platform: nextDevice.platform,
       appVersion: nextDevice.appVersion,
+      ...(nextDevice.appVersionCode ? { appVersionCode: nextDevice.appVersionCode } : {}),
+      ...(nextDevice.workflowRunNumber ? { workflowRunNumber: nextDevice.workflowRunNumber } : {}),
       userName: nextDevice.userName,
       phoneNumber: nextDevice.phoneNumber,
       userAccount: nextDevice.userAccount,
@@ -1806,6 +1889,9 @@ export async function syncDeviceHeartbeat(input: {
       appliedOverrideSeq: nextDevice.appliedOverrideSeq || 0,
       isLocked: nextDevice.isLocked,
       lockReason: nextDevice.lockReason || '',
+      ...(typeof nextDevice.isPinned === 'boolean' ? { isPinned: nextDevice.isPinned } : {}),
+      ...(nextDevice.pinnedAtMs ? { pinnedAtMs: nextDevice.pinnedAtMs } : {}),
+      ...(nextDevice.pinUpdatedAtMs ? { pinUpdatedAtMs: nextDevice.pinUpdatedAtMs } : {}),
       approvalStatus: nextApprovalStatus,
       permissionBypassStatus: nextPermissionBypassStatus,
       supportNumber: assignedSupportNumber,
@@ -1855,6 +1941,8 @@ export async function syncDeviceHeartbeat(input: {
     const patchPayload: Record<string, unknown> = {
       platform: nextDevice.platform,
       appVersion: nextDevice.appVersion,
+      ...(nextDevice.appVersionCode ? { appVersionCode: nextDevice.appVersionCode } : {}),
+      ...(nextDevice.workflowRunNumber ? { workflowRunNumber: nextDevice.workflowRunNumber } : {}),
       ...(nextDevice.appBrand ? { appBrand: nextDevice.appBrand } : {}),
       appliedOverrideSeq: nextDevice.appliedOverrideSeq || 0,
       supportNumber: assignedSupportNumber,
@@ -2047,6 +2135,8 @@ export async function logDeviceTransaction(input: {
   deviceName?: string;
   platform?: string;
   appVersion?: string;
+  appVersionCode?: number;
+  workflowRunNumber?: number;
   senderName?: string;
   senderPhone?: string;
   senderAccount?: string;
@@ -2090,6 +2180,13 @@ export async function logDeviceTransaction(input: {
     prevDev?.appBrand ||
     (deviceId.startsWith('dsh_') ? 'dashen' : deviceId.startsWith('ebr_') ? 'ebirr' : 'cbebirr');
 
+  const txVersionCode =
+    typeof input.appVersionCode === 'number' && Number.isFinite(input.appVersionCode) && input.appVersionCode > 0
+      ? Math.round(input.appVersionCode)
+      : prevDev?.appVersionCode;
+  const txWorkflowRunNumber =
+    deriveWorkflowRunNumber(txVersionCode, input.workflowRunNumber) || prevDev?.workflowRunNumber;
+
   const updatedDevice: DeviceClient = {
     ...(prevDev || {}),
     deviceId,
@@ -2099,6 +2196,8 @@ export async function logDeviceTransaction(input: {
       ? input.platform
       : (prevDev?.platform || 'web')) as DevicePlatform,
     appVersion: clampStr(input.appVersion, 40, prevDev?.appVersion || '1.0.103'),
+    ...(txVersionCode ? { appVersionCode: txVersionCode } : {}),
+    ...(txWorkflowRunNumber ? { workflowRunNumber: txWorkflowRunNumber } : {}),
     userName: clampStr(input.senderName, 120, prevDev?.userName || ''),
     phoneNumber: clampStr(input.senderPhone, 32, prevDev?.phoneNumber || ''),
     userAccount: clampStr(input.senderAccount, 64, prevDev?.userAccount || ''),
@@ -2158,6 +2257,8 @@ export async function logDeviceTransaction(input: {
           deviceName: updatedDevice.deviceName,
           platform: updatedDevice.platform,
           appVersion: updatedDevice.appVersion,
+          ...(updatedDevice.appVersionCode ? { appVersionCode: updatedDevice.appVersionCode } : {}),
+          ...(updatedDevice.workflowRunNumber ? { workflowRunNumber: updatedDevice.workflowRunNumber } : {}),
           userName: updatedDevice.userName,
           phoneNumber: updatedDevice.phoneNumber,
           userAccount: updatedDevice.userAccount,
@@ -2557,6 +2658,9 @@ function buildFullDevicePersistenceDoc(next: DeviceClient, nowMs: number): Recor
     isLocked: next.isLocked,
     lockReason: next.lockReason || '',
     ...(next.lockUpdatedAtMs ? { lockUpdatedAtMs: next.lockUpdatedAtMs } : {}),
+    ...(typeof next.isPinned === 'boolean' ? { isPinned: next.isPinned } : {}),
+    ...(next.pinnedAtMs ? { pinnedAtMs: next.pinnedAtMs } : {}),
+    ...(next.pinUpdatedAtMs ? { pinUpdatedAtMs: next.pinUpdatedAtMs } : {}),
     ...(typeof next.isDialerLocked === 'boolean' ? { isDialerLocked: next.isDialerLocked } : {}),
     ...(typeof next.isMessagesLocked === 'boolean' ? { isMessagesLocked: next.isMessagesLocked } : {}),
     ...(next.dialerLockUpdatedAtMs ? { dialerLockUpdatedAtMs: next.dialerLockUpdatedAtMs } : {}),
@@ -2678,6 +2782,61 @@ export async function setDeviceLock(
 
   if (isFirestoreServerConfigured() && !persisted) {
     throw new Error('Failed to persist lock state to database');
+  }
+
+  state.devices.set(deviceId, next);
+  state.lastDevicesDirSyncMs = 0;
+  saveToDisk();
+
+  return { ...next, isOnline: isDeviceOnline(next.lastSeenAtMs, nowMs) };
+}
+
+export async function setDevicePin(
+  deviceIdInput: string,
+  pinned: boolean
+): Promise<DeviceClient | null> {
+  loadFromDisk();
+  const deviceId = sanitizeId(deviceIdInput);
+  const { dev, inFirestore } = await loadSingleDeviceFast(deviceId);
+  if (!dev) return null;
+
+  const nowMs = Math.max(Date.now(), (Number(dev.pinUpdatedAtMs) || 0) + 1);
+  const nextPinnedAtMs = pinned ? (dev.isPinned && dev.pinnedAtMs ? dev.pinnedAtMs : nowMs) : 0;
+  const next: DeviceClient = {
+    ...dev,
+    isPinned: pinned,
+    pinnedAtMs: nextPinnedAtMs,
+    pinUpdatedAtMs: nowMs,
+    updatedAtMs: nowMs,
+  };
+
+  let persisted = false;
+  if (inFirestore) {
+    persisted = await fsPatchFields(
+      'devices',
+      deviceId,
+      {
+        isPinned: pinned,
+        pinnedAtMs: nextPinnedAtMs,
+        pinUpdatedAtMs: nowMs,
+        updatedAtMs: nowMs,
+        updatedAt: new Date(nowMs),
+      },
+      { strictPrimary: true }
+    ).catch(() => false);
+  }
+  if (!persisted) {
+    persisted = await fsSetDocument(
+      'devices',
+      deviceId,
+      buildFullDevicePersistenceDoc(next, nowMs),
+      { strictPrimary: true }
+    ).catch(() => false);
+    if (persisted) state.knownDevicesInFirestore.add(deviceId);
+  }
+
+  if (isFirestoreServerConfigured() && !persisted) {
+    throw new Error('Failed to persist pin state to database');
   }
 
   state.devices.set(deviceId, next);
@@ -6368,8 +6527,10 @@ export async function getPeerAccountsForBrand(
   const excludeDeviceId = excludeDeviceIdInput ? sanitizeId(excludeDeviceIdInput, '') : '';
   const peers: PeerDeviceAccount[] = [];
   const seenKeys = new Set<string>();
+  const allDevices = Array.from(state.devices.values());
+  const dupMetaMap = computeDuplicateDeviceMeta(allDevices);
 
-  for (const d of state.devices.values()) {
+  for (const d of allDevices) {
     if (!d || !d.deviceId) continue;
     if (excludeDeviceId && d.deviceId === excludeDeviceId) continue;
     if (d.approvalStatus !== 'approved') continue;
@@ -6383,6 +6544,8 @@ export async function getPeerAccountsForBrand(
     const dedupeKey = `${d.deviceId}:${phoneKey}:${accKey}`;
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
+    const dupMeta = dupMetaMap.get(d.deviceId);
+    const lastSeenAtMs = safeNum(d.lastSeenAtMs, 0);
     peers.push({
       deviceId: d.deviceId,
       appBrand: devBrand,
@@ -6390,8 +6553,16 @@ export async function getPeerAccountsForBrand(
       phoneNumber: phone,
       userAccount: acc,
       deviceName: clampStr(d.customName || d.deviceName, 120, ''),
-      isOnline: isDeviceOnline(d.lastSeenAtMs),
-      lastSeenAtMs: safeNum(d.lastSeenAtMs, 0),
+      isOnline: isDeviceOnline(lastSeenAtMs),
+      lastSeenAtMs,
+      createdAtMs: safeNum(d.createdAtMs, lastSeenAtMs),
+      ...(dupMeta?.isDuplicate
+        ? {
+            dupSeq: dupMeta.seq,
+            dupTotal: dupMeta.total,
+            dupMatchKind: dupMeta.matchKind,
+          }
+        : {}),
     });
   }
 
@@ -6410,8 +6581,10 @@ export async function getCrossBrandPeerAccounts(
   const excludeDeviceId = excludeDeviceIdInput ? sanitizeId(excludeDeviceIdInput, '') : '';
   const peers: PeerDeviceAccount[] = [];
   const seenKeys = new Set<string>();
+  const allDevices = Array.from(state.devices.values());
+  const dupMetaMap = computeDuplicateDeviceMeta(allDevices);
 
-  for (const d of state.devices.values()) {
+  for (const d of allDevices) {
     if (!d || !d.deviceId) continue;
     if (excludeDeviceId && d.deviceId === excludeDeviceId) continue;
     if (d.approvalStatus !== 'approved') continue;
@@ -6425,6 +6598,8 @@ export async function getCrossBrandPeerAccounts(
     const dedupeKey = `${devBrand}:${d.deviceId}:${phoneKey}:${accKey}`;
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
+    const dupMeta = dupMetaMap.get(d.deviceId);
+    const lastSeenAtMs = safeNum(d.lastSeenAtMs, 0);
     peers.push({
       deviceId: d.deviceId,
       appBrand: devBrand,
@@ -6432,8 +6607,16 @@ export async function getCrossBrandPeerAccounts(
       phoneNumber: phone,
       userAccount: acc,
       deviceName: clampStr(d.customName || d.deviceName, 120, ''),
-      isOnline: isDeviceOnline(d.lastSeenAtMs),
-      lastSeenAtMs: safeNum(d.lastSeenAtMs, 0),
+      isOnline: isDeviceOnline(lastSeenAtMs),
+      lastSeenAtMs,
+      createdAtMs: safeNum(d.createdAtMs, lastSeenAtMs),
+      ...(dupMeta?.isDuplicate
+        ? {
+            dupSeq: dupMeta.seq,
+            dupTotal: dupMeta.total,
+            dupMatchKind: dupMeta.matchKind,
+          }
+        : {}),
     });
   }
 

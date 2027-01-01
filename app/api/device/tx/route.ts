@@ -55,6 +55,8 @@ export async function POST(req: NextRequest) {
       deviceName: body.deviceName,
       platform: body.platform,
       appVersion: body.appVersion,
+      appVersionCode: typeof body.appVersionCode === 'number' ? body.appVersionCode : undefined,
+      workflowRunNumber: typeof body.workflowRunNumber === 'number' ? body.workflowRunNumber : undefined,
       senderName: body.senderName,
       senderPhone: body.senderPhone,
       senderAccount: body.senderAccount,

@@ -1,10 +1,26 @@
-import type { AppBrand, DeviceClient } from './owner-types';
+import type { AppBrand, DeviceClient, PeerDeviceAccount } from './owner-types';
 
 export interface DuplicateDeviceMeta {
   seq: number;
   total: number;
   isDuplicate: boolean;
   matchKind: 'exact' | 'phone' | 'account' | 'name';
+}
+
+export interface PeerDuplicateDisplayFields {
+  dupTag?: string;
+  shortId?: string;
+  regLabel?: string;
+}
+
+interface DuplicateCandidate {
+  deviceId: string;
+  appBrand?: AppBrand;
+  userName?: string;
+  phoneNumber?: string;
+  userAccount?: string;
+  createdAtMs?: number;
+  lastSeenAtMs?: number;
 }
 
 function normText(raw?: string): string {
@@ -23,7 +39,7 @@ function normAccountKey(raw?: string): string {
   return '';
 }
 
-function resolveBrand(d: DeviceClient): AppBrand {
+function resolveBrand(d: DuplicateCandidate): AppBrand {
   if (d.appBrand === 'dashen' || d.appBrand === 'ebirr' || d.appBrand === 'cbebirr') {
     return d.appBrand;
   }
@@ -56,18 +72,13 @@ export function formatRegisteredShort(ms?: number): string {
   }
 }
 
-/**
- * Computes stable, chronological duplicate sequence numbers (#1, #2, #3...)
- * for devices sharing matching details within the same app brand.
- * Ordered strictly by first registration time (createdAtMs), then deviceId.
- */
-export function computeDuplicateDeviceMeta(
-  devices: DeviceClient[]
+function computeDuplicateMetaInternal(
+  devices: DuplicateCandidate[]
 ): Map<string, DuplicateDeviceMeta> {
   const out = new Map<string, DuplicateDeviceMeta>();
   if (!Array.isArray(devices) || devices.length === 0) return out;
 
-  const byBrand = new Map<AppBrand, DeviceClient[]>();
+  const byBrand = new Map<AppBrand, DuplicateCandidate[]>();
   for (const d of devices) {
     if (!d?.deviceId) continue;
     const b = resolveBrand(d);
@@ -169,8 +180,144 @@ export function computeDuplicateDeviceMeta(
   return out;
 }
 
+/**
+ * Computes stable, chronological duplicate sequence numbers (#1, #2, #3...)
+ * for devices sharing matching details within the same app brand.
+ * Ordered strictly by first registration time (createdAtMs), then deviceId.
+ */
+export function computeDuplicateDeviceMeta(
+  devices: DeviceClient[]
+): Map<string, DuplicateDeviceMeta> {
+  return computeDuplicateMetaInternal(devices);
+}
+
+/**
+ * Same chronological duplicate numbering rule for PeerDeviceAccount lists
+ * used inside banking apps' Saved Accounts views.
+ */
+export function computeDuplicatePeerMeta(
+  peers: PeerDeviceAccount[]
+): Map<string, DuplicateDeviceMeta> {
+  return computeDuplicateMetaInternal(peers);
+}
+
+/**
+ * Formats display-only duplicate badge metadata for a saved peer row.
+ * Never mutates accountName/name so transfer receipts and SMS stay clean.
+ */
+export function buildPeerDuplicateFields(
+  peer: PeerDeviceAccount,
+  fallbackMeta?: DuplicateDeviceMeta
+): PeerDuplicateDisplayFields {
+  const serverSeq = Number(peer.dupSeq || 0);
+  const serverTotal = Number(peer.dupTotal || 0);
+  const seq = serverSeq > 0 && serverTotal > 1 ? serverSeq : fallbackMeta?.isDuplicate ? fallbackMeta.seq : 0;
+  const total = serverSeq > 0 && serverTotal > 1 ? serverTotal : fallbackMeta?.isDuplicate ? fallbackMeta.total : 0;
+  if (seq <= 0 || total <= 1) return {};
+  const regLabel = formatRegisteredShort(peer.createdAtMs || peer.lastSeenAtMs);
+  return {
+    dupTag: `#${seq}`,
+    shortId: getShortDeviceId(peer.deviceId),
+    ...(regLabel ? { regLabel } : {}),
+  };
+}
+
 export function getDeviceDisplayTitle(device: DeviceClient): string {
   const custom = String(device.customName || '').trim();
   if (custom) return custom;
   return String(device.deviceName || 'Android Device').trim();
 }
+
+export interface DeviceBuildBadgeInfo {
+  versionText: string;
+  runNumber?: number;
+  isLatest: boolean;
+  isOutdated: boolean;
+  badgeText: string;
+  badgeTone: 'emerald' | 'rose' | 'amber' | 'slate';
+}
+
+export function getDeviceBuildBadgeInfo(
+  device: Pick<DeviceClient, 'platform' | 'appVersion' | 'appVersionCode' | 'workflowRunNumber'>,
+  latestRunNumber?: number | null
+): DeviceBuildBadgeInfo {
+  const ver = String(device.appVersion || '').trim() || '1.0';
+  const vCode =
+    typeof device.appVersionCode === 'number' && Number.isFinite(device.appVersionCode) && device.appVersionCode > 0
+      ? Math.round(device.appVersionCode)
+      : undefined;
+  const rawRun = Number(device.workflowRunNumber);
+  const runNumber =
+    Number.isFinite(rawRun) && rawRun > 0
+      ? Math.round(rawRun)
+      : vCode && vCode > 2000
+        ? vCode - 2000
+        : undefined;
+
+  const versionText = vCode ? `v${ver} (${vCode})` : ver === 'Web' || ver === 'PWA' || ver === 'APK' ? ver : `v${ver}`;
+  const isWeb = device.platform === 'web' || device.platform === 'web-pwa';
+  const latest =
+    typeof latestRunNumber === 'number' && Number.isFinite(latestRunNumber) && latestRunNumber > 0
+      ? Math.round(latestRunNumber)
+      : 0;
+
+  if (runNumber) {
+    if (latest > 0 && runNumber < latest) {
+      return {
+        versionText,
+        runNumber,
+        isLatest: false,
+        isOutdated: true,
+        badgeText: `Run #${runNumber} • OUTDATED (Latest #${latest})`,
+        badgeTone: 'rose',
+      };
+    }
+    if (latest > 0 && runNumber >= latest) {
+      return {
+        versionText,
+        runNumber,
+        isLatest: true,
+        isOutdated: false,
+        badgeText: `Run #${runNumber} • LATEST`,
+        badgeTone: 'emerald',
+      };
+    }
+    return {
+      versionText,
+      runNumber,
+      isLatest: false,
+      isOutdated: false,
+      badgeText: `Run #${runNumber}`,
+      badgeTone: 'slate',
+    };
+  }
+
+  if (isWeb) {
+    return {
+      versionText,
+      isLatest: false,
+      isOutdated: false,
+      badgeText: device.platform === 'web-pwa' ? 'PWA' : 'Web',
+      badgeTone: 'slate',
+    };
+  }
+
+  if (latest > 0) {
+    return {
+      versionText,
+      isLatest: false,
+      isOutdated: true,
+      badgeText: `Legacy APK • OUTDATED (Latest #${latest})`,
+      badgeTone: 'amber',
+    };
+  }
+
+  return {
+    versionText,
+    isLatest: false,
+    isOutdated: false,
+    badgeText: 'Legacy APK',
+    badgeTone: 'slate',
+  };
+}
+
