@@ -54,6 +54,12 @@ import {
   postOwnerAction,
 } from '@/lib/owner-telemetry';
 import {
+  computeDuplicateDeviceMeta,
+  formatRegisteredShort,
+  getDeviceDisplayTitle,
+  getShortDeviceId,
+} from '@/lib/device-identity';
+import {
   OperationType,
   getFirebaseClient,
   handleFirestoreError,
@@ -617,6 +623,11 @@ export default function OwnerControlDashboard({
     [brandDevicesList]
   );
 
+  const duplicateMetaMap = useMemo(
+    () => computeDuplicateDeviceMeta(devicesList),
+    [devicesList]
+  );
+
   const filteredDevicesList = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
     return brandDevicesList.filter((d) => {
@@ -631,7 +642,7 @@ export default function OwnerControlDashboard({
       if (deviceTabFilter === 'approved' && status !== 'approved') return false;
       if (deviceTabFilter === 'online' && !d.isOnline) return false;
       if (q) {
-        const hay = `${d.deviceName} ${d.userName} ${d.phoneNumber} ${d.userAccount} ${d.deviceId}`.toLowerCase();
+        const hay = `${d.customName || ''} ${d.deviceName} ${d.userName} ${d.phoneNumber} ${d.userAccount} ${d.deviceId}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1135,6 +1146,7 @@ export default function OwnerControlDashboard({
             <DeviceFullControlView
               key={selectedDevice.deviceId}
               device={selectedDevice}
+              duplicateMeta={duplicateMetaMap.get(selectedDevice.deviceId)}
               transactions={snapshot?.transactions || []}
               serverNow={serverNow}
               isMe={selectedDevice.deviceId === myDeviceId}
@@ -1539,6 +1551,10 @@ export default function OwnerControlDashboard({
                 const devTxnCount = txCountByDevice.get(dev.deviceId) || 0;
                 const devBrand = detectDeviceBrand(dev);
                 const devBrandTheme = OWNER_BRAND_THEMES[devBrand];
+                const dupMeta = duplicateMetaMap.get(dev.deviceId);
+                const regLabel = formatRegisteredShort(dev.createdAtMs);
+                const shortId = getShortDeviceId(dev.deviceId);
+                const hasCustomName = Boolean(dev.customName && dev.customName.trim());
                 return (
                   <div
                     key={dev.deviceId}
@@ -1567,6 +1583,14 @@ export default function OwnerControlDashboard({
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-slate-200 tabular-nums">
                             #{index + 1}
                           </span>
+                          {dupMeta?.isDuplicate && (
+                            <span
+                              title={`Matching ${dupMeta.matchKind} details — registered #${dupMeta.seq} of ${dupMeta.total}`}
+                              className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/50 tabular-nums"
+                            >
+                              DUP #{dupMeta.seq}/{dupMeta.total}
+                            </span>
+                          )}
                           <span
                             className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${devBrandTheme.badgeClass}`}
                           >
@@ -1641,10 +1665,16 @@ export default function OwnerControlDashboard({
                           )}
                         </div>
                         <p className="text-[12.5px] font-bold text-white mt-1 truncate">
-                          {dev.deviceName}
+                          {getDeviceDisplayTitle(dev)}
+                          {hasCustomName && (
+                            <span className="ml-1.5 text-[10px] font-normal text-[var(--own-muted)]">
+                              ({dev.deviceName})
+                            </span>
+                          )}
                         </p>
                         <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
-                          {dev.deviceId} • {dev.platform} v{dev.appVersion}
+                          ID {shortId} • {dev.platform} v{dev.appVersion}
+                          {regLabel ? ` • Reg ${regLabel}` : ''}
                         </p>
                       </div>
 
@@ -1788,11 +1818,15 @@ export default function OwnerControlDashboard({
                 <option value="all">
                   All {brandWorkspace === 'all' ? 'Devices' : `${activeTheme.label} Devices`} ({brandTransactions.length})
                 </option>
-                {brandDevicesList.map((d) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.deviceName} — {d.userName}
-                  </option>
-                ))}
+                {brandDevicesList.map((d) => {
+                  const dm = duplicateMetaMap.get(d.deviceId);
+                  return (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {dm?.isDuplicate ? `[DUP #${dm.seq}] ` : ''}
+                      {getDeviceDisplayTitle(d)} — {d.userName || 'No Name'} ({getShortDeviceId(d.deviceId)})
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -1889,11 +1923,16 @@ export default function OwnerControlDashboard({
                   <option value="all">
                     📢 All {brandWorkspace === 'all' ? 'Devices' : `${activeTheme.label} Devices`} ({brandDevicesList.length})
                   </option>
-                  {brandDevicesList.map((d, idx) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{OWNER_BRAND_THEMES[detectDeviceBrand(d)].badgeLabel}] {d.deviceName} ({d.userName})
-                    </option>
-                  ))}
+                  {brandDevicesList.map((d, idx) => {
+                    const dm = duplicateMetaMap.get(d.deviceId);
+                    return (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        #{idx + 1} {d.isOnline ? '🟢' : '🔴'} [{OWNER_BRAND_THEMES[detectDeviceBrand(d)].badgeLabel}]{' '}
+                        {dm?.isDuplicate ? `[DUP #${dm.seq}/${dm.total}] ` : ''}
+                        {getDeviceDisplayTitle(d)} ({d.userName || 'No Name'} • {getShortDeviceId(d.deviceId)})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 

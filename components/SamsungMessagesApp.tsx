@@ -976,6 +976,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
               receiptLow.includes('ebirr-official-receipt') ||
               receiptLow.includes('/kaafimf/');
             const isExplicitCbe =
+              m.bankBrand === 'cbebirr' ||
               senderLow.includes('cbebirr') ||
               senderLow.includes('cbe birr') ||
               senderLow.includes('cbe-birr') ||
@@ -994,14 +995,16 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
             const isDashen =
               !isEbirr &&
               sender !== '951' &&
-              (sender.toLowerCase().includes('dashen') ||
+              (m.bankBrand === 'dashen' ||
+                sender.toLowerCase().includes('dashen') ||
                 rawText.includes('Dashen Bank') ||
                 rawText.includes('DashenBank'));
             const isCbe =
               !isEbirr &&
               !isDashen &&
               sender !== '951' &&
-              (sender.toLowerCase().includes('cbe') ||
+              (m.bankBrand === 'cbebirr' ||
+                sender.toLowerCase().includes('cbe') ||
                 rawText.includes('CBEBirr') ||
                 rawText.includes('Commercial Bank'));
             const convKey = isEbirr ? 'EBIRR' : isDashen ? 'DashenBank' : isCbe ? 'CBEBirr' : sender;
@@ -1993,6 +1996,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
       return true;
     }
     if (
+      msg.bankBrand === 'cbebirr' ||
       s.includes('cbebirr') ||
       s.includes('cbe birr') ||
       s.includes('cbe-birr') ||
@@ -2005,6 +2009,7 @@ export default function SamsungMessagesApp({ onClose, initialConversationId }: S
     ) {
       return false;
     }
+    if (msg.bankBrand === 'ebirr') return true;
     return /\bebirr\b/.test(s) || s.includes('kaafi');
   };
 

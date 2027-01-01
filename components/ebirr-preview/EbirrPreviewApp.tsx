@@ -839,6 +839,13 @@ function AppContent() {
               (p) => !manualKeys.has(`${p.bankName || 'manual'}:${p.account.replace(/\D/g, '')}`)
             ),
           ];
+          const sig = (list: typeof merged) =>
+            list
+              .map((r) => `${r.id}|${r.account}|${r.name}|${r.appBrand || ''}|${r.bankName || ''}`)
+              .join(';;');
+          if (sig(prev.savedReceivers) === sig(merged)) {
+            return prev;
+          }
           return { ...prev, savedReceivers: merged };
         });
       }

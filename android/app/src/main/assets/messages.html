@@ -2685,12 +2685,45 @@
       } catch (e) {}
     }
 
+    function resolveMsgBrandKey(msg) {
+      if (!msg) return 'other';
+      const bb = String(msg.bankBrand || '').trim().toLowerCase();
+      if (bb === 'cbebirr' || bb === 'ebirr' || bb === 'dashen') return bb;
+      const addr = String(msg.address || msg.sender || msg.senderName || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+      const body = String(msg.text || msg.body || '').toLowerCase();
+      if (addr.includes('dashen') || body.includes('dashen bank')) return 'dashen';
+      if (addr.includes('cbebirr') || addr === 'cbe' || body.includes('cbebirr') || body.includes('cbe birr') || body.includes('cbe-birr') || body.includes('cbepay')) return 'cbebirr';
+      if (addr.includes('ebirr') || addr.includes('kaafi') || body.includes('ebirr-kaafi') || body.includes('ebirr kaafi') || body.includes('reciept-ebirr-com') || body.includes('/kaafimf/')) return 'ebirr';
+      return addr || 'other';
+    }
+
+    function resolveMsgTxRole(msg) {
+      if (!msg) return 'debit';
+      if (msg.isDeposit === true) return 'credit';
+      const raw = String(msg.text || msg.body || '');
+      const t = raw.toLowerCase();
+      if (
+        t.includes('you have received') ||
+        t.includes('has been credited') ||
+        t.includes('deposited') ||
+        t.includes('cashdeposit') ||
+        raw.includes('ተልኮልታል') ||
+        raw.includes('ተልኮልዎታል') ||
+        raw.includes('ገቢ ሆኗል') ||
+        raw.includes('ገቢ ተደርጓል') ||
+        (t.includes('received') && t.includes('from'))
+      ) {
+        return 'credit';
+      }
+      return 'debit';
+    }
+
     function buildMsgDeleteKeys(msg, source) {
       const keys = [];
       if (!msg) return keys;
       const src = source || msg.source || 'sim';
       if (msg.nativeId) keys.push('nid:' + src + ':' + String(msg.nativeId));
-      if (msg.txnId) keys.push('tx:' + src + ':' + String(msg.txnId));
+      if (msg.txnId) keys.push('tx:' + src + ':' + resolveMsgBrandKey(msg) + ':' + resolveMsgTxRole(msg) + ':' + String(msg.txnId));
       const cleanText = String(msg.text || msg.body || '').trim();
       const rawDate = parseDateMs(msg.rawDate || msg.date);
       if (cleanText) {
@@ -2920,6 +2953,7 @@
         u.includes('/kaafimf/');
       if (isExplicitEbirrProof) return true;
       const isExplicitCbe =
+        brand === 'cbebirr' ||
         a.includes('cbebirr') ||
         a.includes('cbe birr') ||
         a.includes('cbe-birr') ||
@@ -2954,6 +2988,8 @@
       if (a === '951') return false;
       if (isAppEbirrSender(address, rawText, item) || isAppDashenSender(address, rawText, item)) return false;
       const b = String(rawText || '').toLowerCase();
+      const brand = String((item && item.bankBrand) || '').toLowerCase();
+      if (brand === 'cbebirr') return true;
       if (a.includes('cbebirr') || a === 'cbe birr' || a === 'cbe') return true;
       if (b.includes('cbebirr') || b.includes('cbe birr') || b.includes('cbepay')) return true;
       if (item && item.isBank === true && (!a || a === 'messages')) return true;
@@ -3164,8 +3200,9 @@
                   }
                   const txn = String(m.txnId || '').trim().toUpperCase();
                   if (txn) {
-                    if (seenTxns.has(txn)) return false;
-                    seenTxns.add(txn);
+                    const txKey = resolveMsgBrandKey(m) + '|' + resolveMsgTxRole(m) + '|' + txn;
+                    if (seenTxns.has(txKey)) return false;
+                    seenTxns.add(txKey);
                   }
                   const normTxt = String(m.text || '').replace(/\s+/g, ' ').trim();
                   const bucket = Math.floor((Number(m.rawDate) || 0) / 60000);
@@ -5126,7 +5163,21 @@
           ? String(rawDestBank).trim()
           : '';
 
-        const existingByTxn = txnId ? conv.messages.find(m => m.txnId && String(m.txnId).toUpperCase() === String(txnId).toUpperCase()) : null;
+        const incomingBrandKey = resolveMsgBrandKey({
+          bankBrand: isEbirrBrand ? 'ebirr' : isDashenBrand ? 'dashen' : (item.bankBrand || 'cbebirr'),
+          address: address,
+          text: rawText
+        });
+        const incomingTxRole = resolveMsgTxRole({ isDeposit: !!item.isDeposit, text: rawText });
+        const existingByTxn = txnId
+          ? conv.messages.find(
+              m =>
+                m.txnId &&
+                String(m.txnId).toUpperCase() === String(txnId).toUpperCase() &&
+                resolveMsgBrandKey(m) === incomingBrandKey &&
+                resolveMsgTxRole(m) === incomingTxRole
+            )
+          : null;
         if (existingByTxn) {
           let mutated = false;
           const fixedExisting = repairTransferLabelText(existingByTxn.text || '', {
@@ -5181,6 +5232,8 @@
         const newMsg = {
           nativeId: nativeId,
           txnId: txnId,
+          bankBrand: isEbirrBrand ? 'ebirr' : isDashenBrand ? 'dashen' : (item.bankBrand || 'cbebirr'),
+          isDeposit: !!item.isDeposit,
           address: address,
           source: desc.source,
           text: rawText,

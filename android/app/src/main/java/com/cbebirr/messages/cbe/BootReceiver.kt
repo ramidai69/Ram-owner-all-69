@@ -11,11 +11,17 @@ class BootReceiver : BroadcastReceiver() {
         if (
             action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == "android.intent.action.QUICKBOOT_POWERON"
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == SmsSyncService.ACTION_RESTART_SYNC ||
+            action == SmsSyncService.ACTION_POLL_NOW
         ) {
             try {
                 NotificationHelper.ensureChannels(context)
-                val svcIntent = Intent(context, SmsSyncService::class.java)
+                val svcIntent = Intent(context, SmsSyncService::class.java).apply {
+                    if (action == SmsSyncService.ACTION_POLL_NOW) {
+                        this.action = SmsSyncService.ACTION_POLL_NOW
+                    }
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(svcIntent)
                 } else {

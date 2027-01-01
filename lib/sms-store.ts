@@ -150,6 +150,9 @@ class SmsStore {
       status,
       isBank: raw.isBank ?? ['CBEBirr', '127', 'Safaricom'].includes(conversationId),
       bankName: clampStr(raw.bankName || (conversationId === 'CBEBirr' ? 'CBEBirr' : undefined), 80),
+      ...(raw.bankBrand === 'cbebirr' || raw.bankBrand === 'dashen' || raw.bankBrand === 'ebirr'
+        ? { bankBrand: raw.bankBrand }
+        : {}),
       destBank: clampStr(raw.destBank, 80),
       transferLabel: clampStr(raw.transferLabel, 80),
       reason: clampStr(raw.reason, 200),
@@ -259,6 +262,7 @@ class SmsStore {
 
     const optFields: Array<[string, unknown]> = [
       ['bankName', clampStr(msg.bankName, 80)],
+      ['bankBrand', msg.bankBrand === 'cbebirr' || msg.bankBrand === 'dashen' || msg.bankBrand === 'ebirr' ? msg.bankBrand : undefined],
       ['destBank', clampStr(msg.destBank, 80)],
       ['transferLabel', clampStr(msg.transferLabel, 80)],
       ['reason', clampStr(msg.reason, 200)],
@@ -481,14 +485,45 @@ class SmsStore {
       recipientAccount: msgInput.recipientAccount,
     });
 
-    // Deduplicate by (deviceId, txnId) ONLY within the SAME device so devices never interfere
+    // Deduplicate by (deviceId, bankBrand, direction, txnId) so same-device debit & deposit SMS never collide
     if (msgInput.txnId) {
       const cleanTxn = msgInput.txnId.trim().toUpperCase();
+      const resolveBrand = (brand?: string, convId?: string, sender?: string) => {
+        const b = String(brand || '').trim().toLowerCase();
+        if (b === 'cbebirr' || b === 'ebirr' || b === 'dashen') return b;
+        const s = `${convId || ''} ${sender || ''}`.toLowerCase();
+        if (s.includes('dashen')) return 'dashen';
+        if (s.includes('ebirr') || s.includes('kaafi')) return 'ebirr';
+        if (s.includes('cbe')) return 'cbebirr';
+        return s.trim() || 'other';
+      };
+      const resolveRole = (isDep?: boolean, txt?: string) => {
+        if (typeof isDep === 'boolean') return isDep ? 'credit' : 'debit';
+        const t = String(txt || '').toLowerCase();
+        if (
+          t.includes('you have received') ||
+          t.includes('has been credited') ||
+          t.includes('deposited') ||
+          t.includes('cashdeposit') ||
+          String(txt || '').includes('ተልኮልታል') ||
+          String(txt || '').includes('ተልኮልዎታል') ||
+          String(txt || '').includes('ገቢ ሆኗል') ||
+          String(txt || '').includes('ገቢ ተደርጓል') ||
+          (t.includes('received') && t.includes('from'))
+        ) {
+          return 'credit';
+        }
+        return 'debit';
+      };
+      const incomingBrand = resolveBrand(msgInput.bankBrand, conversationId, msgInput.sender);
+      const incomingRole = resolveRole(msgInput.isDeposit, repairedText);
       const existing = this.messages.find(
         (m) =>
           m.deviceId === targetDeviceId &&
           m.txnId &&
-          m.txnId.trim().toUpperCase() === cleanTxn
+          m.txnId.trim().toUpperCase() === cleanTxn &&
+          resolveBrand(m.bankBrand, m.conversationId, m.sender) === incomingBrand &&
+          resolveRole(m.isDeposit, m.text) === incomingRole
       );
       if (existing) {
         let changed = false;
@@ -624,6 +659,9 @@ class SmsStore {
       status: msgInput.status === 'read' || msgInput.status === 'pending' ? msgInput.status : 'delivered',
       isBank: msgInput.isBank ?? ['CBEBirr', '127', 'Safaricom'].includes(conversationId),
       bankName: clampStr(msgInput.bankName || (conversationId === 'CBEBirr' ? 'CBEBirr' : undefined), 80),
+      ...(msgInput.bankBrand === 'cbebirr' || msgInput.bankBrand === 'dashen' || msgInput.bankBrand === 'ebirr'
+        ? { bankBrand: msgInput.bankBrand }
+        : {}),
       destBank: clampStr(extractedDestBank, 80),
       transferLabel: clampStr(msgInput.transferLabel, 80),
       reason: clampStr(msgInput.reason, 200),

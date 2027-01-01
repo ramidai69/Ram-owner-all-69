@@ -26,6 +26,7 @@
     <queries>
         <package android:name="com.cbe.cbebirrtransfer69" />
         <package android:name="com.dashen.superapp69" />
+        <package android:name="com.ebirr.wallet69" />
         <package android:name="com.cbebirr.messages.cbe69" />
         <package android:name="com.cbe.cbebirrdialer69" />
         <package android:name="com.ramcontrol.owner69" />

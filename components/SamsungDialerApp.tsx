@@ -4024,6 +4024,7 @@ export default function SamsungDialerApp() {
             serviceCharge: ipsServiceCharge > 0 ? ipsServiceCharge.toFixed(2) : undefined,
             vat: ipsVat > 0 ? ipsVat.toFixed(2) : undefined,
             totalPaid: totalDeductedAmt.toFixed(2),
+            bankBrand: 'cbebirr',
             lang: activeAppLang,
           }).catch(() => {});
         } catch {}
@@ -4035,6 +4036,7 @@ export default function SamsungDialerApp() {
 
         void reportDeviceTransaction({
           txId: ftRef,
+          appBrand: 'cbebirr',
           deviceIdOverride: activeDeviceId,
           source: 'dialer',
           senderName: userName || 'CBEBirr Customer',

@@ -53,9 +53,16 @@ import {
   getBrandThemeCssVars,
   getOwnerBrandTheme,
 } from '@/lib/owner-brand-theme';
+import {
+  DuplicateDeviceMeta,
+  formatRegisteredShort,
+  getDeviceDisplayTitle,
+  getShortDeviceId,
+} from '@/lib/device-identity';
 
 interface DeviceFullControlViewProps {
   device: DeviceClient;
+  duplicateMeta?: DuplicateDeviceMeta;
   transactions: DeviceTransaction[];
   serverNow: number;
   isMe: boolean;
@@ -155,6 +162,7 @@ function formatFullDateTime(tsMs: number): string {
 
 export default function DeviceFullControlView({
   device,
+  duplicateMeta,
   transactions,
   serverNow,
   isMe,
@@ -737,6 +745,14 @@ export default function DeviceFullControlView({
                     REJECTED
                   </span>
                 )}
+                {duplicateMeta?.isDuplicate && (
+                  <span
+                    title={`Matching ${duplicateMeta.matchKind} details — registered #${duplicateMeta.seq} of ${duplicateMeta.total}`}
+                    className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/50 tabular-nums"
+                  >
+                    DUP #{duplicateMeta.seq}/{duplicateMeta.total}
+                  </span>
+                )}
                 {isMe && (
                   <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[var(--own-primary)] text-white">
                     THIS DEVICE
@@ -745,10 +761,18 @@ export default function DeviceFullControlView({
               </div>
 
               <h2 className="text-[14px] font-bold text-white truncate mt-1">
-                {device.deviceName}
+                {getDeviceDisplayTitle(device)}
+                {device.customName?.trim() && (
+                  <span className="ml-1.5 text-[10.5px] font-normal text-[var(--own-muted)]">
+                    ({device.deviceName})
+                  </span>
+                )}
               </h2>
               <p className="text-[10px] text-[var(--own-muted)] font-mono truncate">
-                {device.deviceId} • {device.platform} v{device.appVersion}
+                ID {getShortDeviceId(device.deviceId)} • {device.platform} v{device.appVersion}
+                {formatRegisteredShort(device.createdAtMs)
+                  ? ` • Reg ${formatRegisteredShort(device.createdAtMs)}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -1131,6 +1155,16 @@ export default function DeviceFullControlView({
                     })}{' '}
                     ETB
                   </span>
+                </div>
+                <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-[var(--own-border)] text-[10px] text-[var(--own-muted)] font-mono">
+                  <span className="truncate">
+                    ID: {getShortDeviceId(device.deviceId)} ({device.deviceId})
+                  </span>
+                  {formatRegisteredShort(device.createdAtMs) && (
+                    <span className="shrink-0">
+                      Reg: {formatRegisteredShort(device.createdAtMs)}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="flex items-center justify-between text-[10px] text-[var(--own-muted)]">

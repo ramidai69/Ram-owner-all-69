@@ -178,6 +178,7 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
       patchProfile: (updater) => {
         setProfile((prev) => {
           const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+          if (next === prev) return prev;
           return {
             name: (next.name ?? prev.name).trim() || DEFAULT_USER_PROFILE.name,
             accountName: (next.accountName ?? prev.accountName).trim() || DEFAULT_USER_PROFILE.accountName,

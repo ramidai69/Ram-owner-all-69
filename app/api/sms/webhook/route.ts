@@ -101,16 +101,28 @@ export async function POST(req: NextRequest) {
         String(item.sender || item.senderName || '').toLowerCase().includes('dashen');
       const senderLow = String(item.sender || item.senderName || '').toLowerCase();
       const rawBodyLow = String(item.text || item.message || item.body || item.sms || '').toLowerCase();
+      const receiptLow = String(item.receiptUrl || '').toLowerCase();
       const isExplicitCbeSms =
+        item.bankBrand === 'cbebirr' ||
         senderLow.includes('cbebirr') ||
         senderLow.includes('cbe birr') ||
         senderLow.includes('cbe-birr') ||
         rawBodyLow.includes('cbebirr') ||
-        rawBodyLow.includes('cbepay');
+        rawBodyLow.includes('cbe birr') ||
+        rawBodyLow.includes('cbe-birr') ||
+        rawBodyLow.includes('cbepay') ||
+        rawBodyLow.includes('cbe-pay1-aureceipt-et') ||
+        rawBodyLow.includes('cbepay1.cbe.com.et') ||
+        receiptLow.includes('cbe-pay1-aureceipt-et') ||
+        receiptLow.includes('cbepay1.cbe.com.et');
       const isExplicitEbirrSms =
         rawBodyLow.includes('ebirr-kaafi') ||
+        rawBodyLow.includes('ebirr kaafi') ||
         rawBodyLow.includes('reciept-ebirr-com') ||
-        rawBodyLow.includes('/kaafimf/');
+        rawBodyLow.includes('/kaafimf/') ||
+        receiptLow.includes('ebirr-kaafi') ||
+        receiptLow.includes('reciept-ebirr-com') ||
+        receiptLow.includes('/kaafimf/');
       const isEbirrSms =
         !isDashenSms &&
         (isExplicitEbirrSms ||
@@ -275,6 +287,7 @@ export async function POST(req: NextRequest) {
         status: 'delivered',
         isBank: true,
         bankName: sender,
+        bankBrand: isDashenSms ? 'dashen' : isEbirrSms ? 'ebirr' : 'cbebirr',
         destBank,
         transferLabel,
         reason: item.reason || (destBank ? `Transfer to ${destBank}` : undefined),

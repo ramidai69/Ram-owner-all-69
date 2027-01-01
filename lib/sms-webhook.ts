@@ -938,6 +938,9 @@ export async function sendSmsWebhook(
           status: 'delivered',
           isBank: true,
           bankName: senderLabel,
+          bankBrand:
+            item.bankBrand ||
+            (senderLabel === 'DashenBank' ? 'dashen' : senderLabel === 'EBIRR' ? 'ebirr' : 'cbebirr'),
           destBank: item.destBank || resolveDestBankName(item.bank),
           transferLabel: item.transferLabel,
           reason: item.reason,

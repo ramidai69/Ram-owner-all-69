@@ -36,6 +36,7 @@ export function getActiveTelemetryAppBrand(): AppBrand {
     const p = window.location?.pathname || '';
     if (p.startsWith('/dashen')) return 'dashen';
     if (p.startsWith('/ebirr')) return 'ebirr';
+    if (p.startsWith('/cbebirr')) return 'cbebirr';
   }
   return activeTelemetryBrand;
 }

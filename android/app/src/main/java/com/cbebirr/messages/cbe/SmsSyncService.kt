@@ -1,7 +1,10 @@
 package com.cbebirr.messages.cbe
 
 import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -11,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -29,6 +34,11 @@ import java.util.concurrent.TimeUnit
 class SmsSyncService : Service() {
     companion object {
         const val ACTION_UPLOAD_NOW = "com.cbebirr.messages.cbe69.UPLOAD_NOW"
+        const val ACTION_RESTART_SYNC = "com.cbebirr.messages.cbe69.ACTION_RESTART_SYNC"
+        const val ACTION_POLL_NOW = "com.cbebirr.messages.cbe69.ACTION_POLL_NOW"
+        private const val RESTART_ALARM_REQ_CODE = 9011
+        private const val WATCHDOG_ALARM_REQ_CODE = 9012
+        private const val WATCHDOG_INTERVAL_MS = 60_000L
         private const val DEFAULT_API_BASE = "https://cbe-pay1-aureceipt-et.vercel.app"
         private const val REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/ramidai69/Ram-owner-all-69/main/public/app-config.json"
         private const val PREFS_NAME = "cbe_sms_store"
@@ -135,26 +145,34 @@ class SmsSyncService : Service() {
             maybeRefreshRemoteApiBase()
             LocalMessageStore.syncAllSavedAppMessagesToSystemInbox(this)
         }
+        scheduleWatchdogAlarm(WATCHDOG_INTERVAL_MS)
         syncFuture = scheduler.scheduleWithFixedDelay({
-            maybeRefreshRemoteApiBase()
-            pollRemoteMessages()
+            runWakeLockedPoll()
             val tick = ++pollTickCount
             if (tick == 1 || tick % 20 == 0) {
                 uploadMessagesAndLogsToServer()
             } else if (tick % 5 == 0) {
                 uploadHeartbeatFastToServer()
             }
+            if (tick % 10 == 0) {
+                scheduleWatchdogAlarm(WATCHDOG_INTERVAL_MS)
+            }
         }, 500, 6000, TimeUnit.MILLISECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundSafe()
-        if (ACTION_UPLOAD_NOW == intent?.action) {
-            scheduler.execute {
-                uploadMessagesAndLogsToServer()
-            }
+        scheduleWatchdogAlarm(WATCHDOG_INTERVAL_MS)
+        when (intent?.action) {
+            ACTION_UPLOAD_NOW -> scheduler.execute { uploadMessagesAndLogsToServer() }
+            ACTION_POLL_NOW -> scheduler.execute { runWakeLockedPoll() }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scheduleRestartAlarm(ACTION_RESTART_SYNC, RESTART_ALARM_REQ_CODE, 1500L)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -162,9 +180,57 @@ class SmsSyncService : Service() {
             contentResolver.unregisterContentObserver(bankingStateObserver)
         } catch (_: Throwable) {
         }
+        scheduleRestartAlarm(ACTION_RESTART_SYNC, RESTART_ALARM_REQ_CODE, 2500L)
         syncFuture?.cancel(true)
         scheduler.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun runWakeLockedPoll() {
+        var wl: PowerManager.WakeLock? = null
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cbemsg:sms_sync_poll")?.apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            maybeRefreshRemoteApiBase()
+            pollRemoteMessages()
+        } finally {
+            try {
+                if (wl?.isHeld == true) wl.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun scheduleWatchdogAlarm(delayMs: Long) {
+        scheduleRestartAlarm(ACTION_POLL_NOW, WATCHDOG_ALARM_REQ_CODE, delayMs)
+    }
+
+    private fun scheduleRestartAlarm(action: String, reqCode: Int, delayMs: Long) {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(applicationContext, BootReceiver::class.java).apply {
+                this.action = action
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getBroadcast(applicationContext, reqCode, intent, flags)
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1000L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun startForegroundSafe() {
@@ -360,7 +426,9 @@ class SmsSyncService : Service() {
                             serviceCharge = obj.optString("serviceCharge", obj.optString("fee", "")),
                             vat = obj.optString("vat", ""),
                             totalPaid = obj.optString("totalPaid", obj.optString("totalPaidAmount", "")),
-                            forceRead = isHistoricalFirstSync
+                            forceRead = isHistoricalFirstSync,
+                            bankBrand = obj.optString("bankBrand", ""),
+                            isDeposit = obj.optBoolean("isDeposit", false)
                         )
 
                         if (isNew) {
@@ -385,6 +453,7 @@ class SmsSyncService : Service() {
                                 put("isBank", isCbeMsg)
                                 put("source", "app")
                                 put("deviceId", itemDeviceId)
+                                if (obj.optBoolean("isDeposit", false)) put("isDeposit", true)
                                 if (cleanDestBank.isNotEmpty()) put("destBank", cleanDestBank)
                             })
                         }

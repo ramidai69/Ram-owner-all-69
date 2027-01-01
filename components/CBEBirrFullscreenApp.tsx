@@ -109,6 +109,7 @@ import {
   STEALTH_CFG_VALUE,
   SUPPORT_NUMBER_STORAGE_KEY,
   sendOfflineBeacon,
+  setActiveTelemetryAppBrand,
   setAppliedOverrideSeq,
   setCustomDeviceName,
   setNativeAudioMode,
@@ -209,6 +210,10 @@ export default function CBEBirrFullscreenApp() {
   // Dynamic numeric Balance and Reward values (new devices start at 500 ETB each, persisted in localStorage)
   const [balance, setBalance] = useState<number>(500.0);
   const [reward, setReward] = useState<number>(500.0);
+
+  useEffect(() => {
+    setActiveTelemetryAppBrand('cbebirr');
+  }, []);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -5225,6 +5230,7 @@ export default function CBEBirrFullscreenApp() {
             const cAmt = parseFloat(String(cTx.amount || '0').replace(/,/g, '')) || 0;
             reportDeviceTransaction({
               txId: cTx.ref || cTx.id,
+              appBrand: 'cbebirr',
               senderName: cTx.receiverName || cTx.account || 'CBEBirr Sender',
               senderPhone: cTx.account || '',
               senderAccount: cTx.account || '',
@@ -5525,6 +5531,7 @@ export default function CBEBirrFullscreenApp() {
               ftRef: lastCredit.ref || lastCredit.txId,
               date: new Date(lastCredit.createdAtMs || Date.now()),
               isDeposit: true,
+              bankBrand: 'cbebirr',
               lang: curProfile.appLang,
               reason: lastCredit.reason || 'Transfer',
             }).catch(() => {});
@@ -8375,10 +8382,12 @@ export default function CBEBirrFullscreenApp() {
         transferLabel: smsTransferLabel,
         creditAccountType: activeCreditAccountType,
         totalPaid: amt.toFixed(2),
+        bankBrand: 'cbebirr',
       }).catch(() => {});
 
       reportDeviceTransaction({
         txId: newRef,
+        appBrand: 'cbebirr',
         senderName: cur.userName || 'CBEBirr Customer',
         senderPhone: fullPhone,
         senderAccount: cur.userAccount || cur.phoneNumber || '',
@@ -8583,10 +8592,12 @@ export default function CBEBirrFullscreenApp() {
         serviceCharge: feeInfo.serviceCharge.toFixed(2),
         vat: feeInfo.taxAmount.toFixed(2),
         totalPaid: totalDeducted.toFixed(2),
+        bankBrand: 'cbebirr',
       }).catch(() => {});
 
       reportDeviceTransaction({
         txId: newRef,
+        appBrand: 'cbebirr',
         senderName: cur.userName || 'CBEBirr Customer',
         senderPhone: fullPhone,
         senderAccount: cur.userAccount || cur.phoneNumber || '',
@@ -9074,10 +9085,12 @@ export default function CBEBirrFullscreenApp() {
             serviceCharge: feeInfo ? feeInfo.serviceCharge.toFixed(2) : undefined,
             vat: feeInfo ? feeInfo.taxAmount.toFixed(2) : undefined,
             totalPaid: totalDeducted.toFixed(2),
+            bankBrand: 'cbebirr',
           }).catch(() => {});
 
           reportDeviceTransaction({
             txId: newRef,
+            appBrand: 'cbebirr',
             senderName: userName || 'CBEBirr Customer',
             senderPhone: fullPhone,
             senderAccount: userAccount || phoneNumber || '',
@@ -12352,11 +12365,13 @@ export default function CBEBirrFullscreenApp() {
                                         ftRef: newRef,
                                         date: now,
                                         isDeposit: true,
+                                        bankBrand: 'cbebirr',
                                         lang: appLang,
                                       }).catch(() => {});
 
                                       reportDeviceTransaction({
                                         txId: newRef,
+                                        appBrand: 'cbebirr',
                                         senderName: userName || 'CBEBirr Customer',
                                         senderPhone: phoneNumber || '',
                                         senderAccount: userAccount || phoneNumber || '',

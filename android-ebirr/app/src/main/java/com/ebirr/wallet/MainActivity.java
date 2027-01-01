@@ -678,11 +678,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean installSelfApkUpdate(String apkUrl) {
-            return SelfApkUpdater.startSelfUpdate(activity, apkUrl, "");
-        }
-
-        @JavascriptInterface
         public boolean canInstallUnknownApps() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 return activity.getPackageManager().canRequestPackageInstalls();

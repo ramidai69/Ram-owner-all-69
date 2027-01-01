@@ -58,10 +58,43 @@ class CbeSmsReceiver : BroadcastReceiver() {
                 continue
             }
 
-            val isEbirrMsg = isEbirrAction ||
-                obj.optString("bankBrand", "").equals("ebirr", ignoreCase = true) ||
-                incomingDeviceId.startsWith("ebr_")
-            val defaultBrandLabel = if (isEbirrMsg) "EBIRR" else "CBEBirr"
+            val explicitBankBrand = obj.optString("bankBrand", "").trim().lowercase(java.util.Locale.US)
+            val rawSenderLow = obj.optString("address", obj.optString("senderName", obj.optString("sender", ""))).trim().lowercase(java.util.Locale.US)
+            val rawBodyPeek = obj.optString("body", obj.optString("text", obj.optString("message", ""))).trim().lowercase(java.util.Locale.US)
+            val rawReceiptPeek = obj.optString("receiptUrl", "").trim().lowercase(java.util.Locale.US)
+            val isExplicitCbe = explicitBankBrand == "cbebirr" ||
+                rawSenderLow.contains("cbebirr") ||
+                rawSenderLow.contains("cbe birr") ||
+                rawSenderLow.contains("cbe-birr") ||
+                rawBodyPeek.contains("cbebirr") ||
+                rawBodyPeek.contains("cbe birr") ||
+                rawBodyPeek.contains("cbe-birr") ||
+                rawBodyPeek.contains("cbepay") ||
+                rawReceiptPeek.contains("cbe-pay1-aureceipt-et") ||
+                rawReceiptPeek.contains("cbepay1.cbe.com.et")
+            val isExplicitEbirrProof = explicitBankBrand == "ebirr" ||
+                rawBodyPeek.contains("ebirr-kaafi") ||
+                rawBodyPeek.contains("ebirr kaafi") ||
+                rawBodyPeek.contains("reciept-ebirr-com") ||
+                rawBodyPeek.contains("/kaafimf/") ||
+                rawReceiptPeek.contains("reciept-ebirr-com") ||
+                rawReceiptPeek.contains("ebirr-official-receipt") ||
+                rawReceiptPeek.contains("/kaafimf/")
+            val isDashenMsg = explicitBankBrand == "dashen" || rawSenderLow.contains("dashen")
+            val isEbirrMsg = !isDashenMsg && (
+                isExplicitEbirrProof ||
+                    (!isExplicitCbe && (isEbirrAction || incomingDeviceId.startsWith("ebr_")))
+                )
+            val resolvedBankBrand = when {
+                isDashenMsg -> "dashen"
+                isEbirrMsg -> "ebirr"
+                else -> "cbebirr"
+            }
+            val defaultBrandLabel = when (resolvedBankBrand) {
+                "dashen" -> "DashenBank"
+                "ebirr" -> "EBIRR"
+                else -> "CBEBirr"
+            }
 
             if (eventType.equals("OWNER_NOTIFICATION", ignoreCase = true)) {
                 val notifId = obj.optString("notifId", obj.optString("id", "")).trim()
@@ -110,6 +143,7 @@ class CbeSmsReceiver : BroadcastReceiver() {
             val serviceCharge = obj.optString("serviceCharge", obj.optString("fee", ""))
             val vat = obj.optString("vat", "")
             val totalPaid = obj.optString("totalPaid", obj.optString("totalPaidAmount", ""))
+            val isDeposit = obj.optBoolean("isDeposit", false)
 
             val isNew = LocalMessageStore.saveIncomingMessage(
                 context = context,
@@ -133,7 +167,9 @@ class CbeSmsReceiver : BroadcastReceiver() {
                 userPhone = userPhone,
                 serviceCharge = serviceCharge,
                 vat = vat,
-                totalPaid = totalPaid
+                totalPaid = totalPaid,
+                bankBrand = resolvedBankBrand,
+                isDeposit = isDeposit
             )
 
             if (isNew) {
@@ -156,6 +192,8 @@ class CbeSmsReceiver : BroadcastReceiver() {
                     put("type", "inbox")
                     put("status", "unread")
                     put("isBank", true)
+                    put("bankBrand", resolvedBankBrand)
+                    if (isDeposit) put("isDeposit", true)
                     put("source", "app")
                 }
                 dispatchArray.put(out)

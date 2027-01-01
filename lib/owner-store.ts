@@ -49,6 +49,18 @@ import {
   formatIsoToReceiptDate,
   saveReceiptIfMissingOrEnrichAsync,
 } from './receipt-store';
+import { smsStore } from './sms-store';
+import {
+  buildCbeSmsText,
+  buildOfficialReceiptUrl,
+  formatCbeDateTime,
+  formatCbeShortDateTime,
+} from './sms-webhook';
+import {
+  buildEbirrDepositSmsText,
+  buildEbirrReceiptUrl,
+  formatEbirrEatTimestamp,
+} from './ebirr-receipt-mapper';
 
 const LOCAL_STORE_FILE = '/tmp/.owner_control_store.json';
 const SYSTEM_OWNER_ID = 'system_owner';
@@ -6147,13 +6159,16 @@ function resolveDeviceBrandStrict(d: { appBrand?: string; deviceId?: string }): 
 function isDestBankCompatibleWithBrand(brand: AppBrand, destBank?: string, transferLabel?: string): boolean {
   const combined = `${String(destBank || '')} ${String(transferLabel || '')}`.trim().toLowerCase();
   if (!combined) return true;
+  const combinedNoCbe = combined.replace(/cbe[\s_-]*birr/g, '');
   if (brand === 'cbebirr') {
     if (
       combined.includes('dashen') ||
       combined.includes('awash') ||
       combined.includes('abyssinia') ||
       combined.includes('telebirr') ||
-      combined.includes('ebirr') ||
+      combinedNoCbe.includes('ebirr') ||
+      combinedNoCbe.includes('e-birr') ||
+      combinedNoCbe.includes('kaafi') ||
       combined.includes('mpesa') ||
       combined.includes('m-pesa') ||
       combined.includes('coop') ||
@@ -6201,7 +6216,9 @@ function isDestBankCompatibleWithBrand(brand: AppBrand, destBank?: string, trans
     combined.includes('cbe ') ||
     combined.endsWith('cbe') ||
     combined.includes('commercial bank') ||
-    combined.includes('ebirr') ||
+    combinedNoCbe.includes('ebirr') ||
+    combinedNoCbe.includes('e-birr') ||
+    combinedNoCbe.includes('kaafi') ||
     combined.includes('awash') ||
     combined.includes('abyssinia') ||
     combined.includes('telebirr') ||
@@ -6255,15 +6272,17 @@ function resolveTargetBrandForPeerTransfer(
     return null;
   }
 
+  const combinedNoCbe = combined.replace(/cbe[\s_-]*birr/g, '');
   const mentionsCbe =
     combined.includes('cbebirr') ||
     combined.includes('cbe birr') ||
+    combined.includes('cbe-birr') ||
     combined.includes('commercial bank') ||
     /\bcbe\b/.test(combined);
   const mentionsEbirr =
-    combined.includes('ebirr') ||
-    combined.includes('e-birr') ||
-    combined.includes('kaafi');
+    combinedNoCbe.includes('ebirr') ||
+    combinedNoCbe.includes('e-birr') ||
+    combinedNoCbe.includes('kaafi');
   const mentionsDashen = combined.includes('dashen');
 
   if (senderBrand === 'cbebirr') {
@@ -6540,6 +6559,129 @@ export async function deliverPeerCreditIfMatched(
   state.transactions.set(creditTxId, creditTx);
   saveToDisk();
 
+  const depositSmsPromise = (async () => {
+    try {
+      const creditDate = new Date(creditDoc.createdAtMs || nowMs);
+      const dateIso = creditDate.toISOString();
+      const amtStr = creditDoc.amount.toFixed(2);
+      const balStr = nextRecBal.toFixed(2);
+      const txRef = creditDoc.ref || creditDoc.txId;
+      const recPhone = clampStr(recipientDevice.phoneNumber, 32, '');
+      const recAcc = clampStr(recipientDevice.userAccount || recipientDevice.phoneNumber || creditDoc.recipientAccount, 64, '');
+      const recName = clampStr(
+        recipientDevice.userName || creditDoc.recipientName,
+        120,
+        targetBrand === 'ebirr' ? 'Ebirr Customer' : targetBrand === 'dashen' ? 'Dashen Customer' : 'CBEBirr Customer'
+      );
+      const senderLabel = clampStr(
+        creditDoc.senderName,
+        120,
+        txBrand === 'ebirr' ? 'Ebirr Sender' : txBrand === 'dashen' ? 'Dashen Sender' : 'CBEBirr Sender'
+      );
+      const recLang: 'am' | 'en' = recipientDevice.appLang === 'am' ? 'am' : 'en';
+
+      let smsSender = 'CBEBirr';
+      let smsReceiptUrl = '';
+      let smsText = '';
+
+      if (targetBrand === 'ebirr') {
+        smsSender = 'EBIRR';
+        smsReceiptUrl = buildEbirrReceiptUrl(txRef);
+        smsText = buildEbirrDepositSmsText({
+          transferId: txRef,
+          amount: amtStr,
+          currency: 'ETB',
+          senderName: senderLabel,
+          dateText: formatEbirrEatTimestamp(creditDate),
+          balance: balStr,
+        });
+      } else if (targetBrand === 'dashen') {
+        smsSender = 'DashenBank';
+        smsReceiptUrl = buildOfficialReceiptUrl(
+          txRef,
+          recPhone,
+          amtStr,
+          recName,
+          senderLabel,
+          recAcc,
+          dateIso,
+          creditReason,
+          undefined,
+          '0.00',
+          '0.00',
+          amtStr,
+          'dashen'
+        );
+        smsText = `Dear ${recName}, ETB ${amtStr} has been credited to your Dashen Bank account from ${senderLabel} on ${formatCbeDateTime(creditDate)}. Ref: ${txRef}. Current balance: ETB ${balStr}. Thank you for banking with Dashen Bank! Receipt: ${smsReceiptUrl}`;
+      } else {
+        smsSender = 'CBEBirr';
+        smsReceiptUrl = buildOfficialReceiptUrl(
+          txRef,
+          recPhone,
+          amtStr,
+          recName,
+          senderLabel,
+          recAcc,
+          dateIso,
+          creditReason,
+          undefined,
+          '0.00',
+          '0.00',
+          amtStr,
+          'cbebirr'
+        );
+        smsText = buildCbeSmsText({
+          fullName: senderLabel,
+          amount: amtStr,
+          receiverAccount: recAcc,
+          receiverName: recName,
+          dateTimeStr: formatCbeDateTime(creditDate),
+          shortDateTimeStr: formatCbeShortDateTime(creditDate),
+          txnId: txRef,
+          ftRef: txRef,
+          balance: balStr,
+          receiptUrl: smsReceiptUrl,
+          isDeposit: true,
+          lang: recLang,
+          userPhone: recPhone,
+          transferLabel: creditTransferLabel,
+        });
+      }
+
+      await smsStore.addMessageAsync({
+        sender: smsSender,
+        senderName: smsSender,
+        conversationId: smsSender,
+        text: smsText,
+        amount: amtStr,
+        balance: balStr,
+        recipient: recName,
+        recipientAccount: recAcc,
+        fullName: senderLabel,
+        userPhone: recPhone || undefined,
+        serviceCharge: '0.00',
+        vat: '0.00',
+        totalPaid: amtStr,
+        txnId: txRef,
+        reference: txRef,
+        receiptUrl: smsReceiptUrl,
+        date: dateIso,
+        createdAt: creditDoc.createdAtMs || nowMs,
+        deviceId: recipientDevice.deviceId,
+        isOutgoing: false,
+        status: 'delivered',
+        isBank: true,
+        bankName: smsSender,
+        bankBrand: targetBrand,
+        transferLabel: creditTransferLabel,
+        reason: creditReason,
+        isDeposit: true,
+      });
+    } catch {
+      // Never block peer credit delivery if SMS persistence fails
+    }
+  })();
+
   await Promise.all([
     fsPatchFields('devices', recipientDevice.deviceId, {
       balance: nextRecBal,
@@ -6556,6 +6698,7 @@ export async function deliverPeerCreditIfMatched(
       ownerId: SYSTEM_OWNER_ID,
       createdAt: new Date(creditTx.createdAtMs),
     }),
+    depositSmsPromise,
   ]).catch(() => {});
 
   return creditDoc;

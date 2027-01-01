@@ -460,13 +460,19 @@ object LocalMessageStore {
                     continue
                 }
                 val txn = obj.optString("txnId", "").trim().uppercase(Locale.US)
-                if (txn.isNotEmpty() && !seenTxns.add("$source:$txn")) {
-                    changed = true
-                    continue
+                val bodyRaw = obj.optString("body", obj.optString("text", ""))
+                val addrRaw = obj.optString("address", obj.optString("sender", ""))
+                if (txn.isNotEmpty()) {
+                    val objBrand = resolveSmsBrandKey(obj.optString("bankBrand", ""), addrRaw, bodyRaw)
+                    val objRole = resolveSmsTxRole(bodyRaw, obj.optBoolean("isDeposit", false))
+                    if (!seenTxns.add("$source|$objBrand|$objRole|$txn")) {
+                        changed = true
+                        continue
+                    }
                 }
-                val bodyNorm = normalizeBodyForSig(obj.optString("body", obj.optString("text", "")))
+                val bodyNorm = normalizeBodyForSig(bodyRaw)
                 val dateBucket = obj.optLong("date", 0L) / 60_000L
-                val addrNorm = obj.optString("address", obj.optString("sender", "")).trim().lowercase(Locale.US)
+                val addrNorm = addrRaw.trim().lowercase(Locale.US)
                 if (bodyNorm.isNotEmpty() && !seenBodySigs.add("$source|$addrNorm|${bodyNorm.hashCode()}|$dateBucket")) {
                     changed = true
                     continue
@@ -518,17 +524,54 @@ object LocalMessageStore {
         return "$normAddr|${normBody.hashCode()}|$bucket"
     }
 
+    private fun resolveSmsBrandKey(bankBrand: String, address: String, body: String): String {
+        val bb = bankBrand.trim().lowercase(Locale.US)
+        if (bb == "cbebirr" || bb == "ebirr" || bb == "dashen") return bb
+        val s = address.trim().lowercase(Locale.US)
+        val sCompact = s.replace(Regex("[\\s_-]+"), "")
+        val b = body.lowercase(Locale.US)
+        if (sCompact.contains("dashen") || b.contains("dashen bank")) return "dashen"
+        if (sCompact.contains("cbebirr") || s == "cbe" || b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbe-birr") || b.contains("cbepay")) {
+            return "cbebirr"
+        }
+        if (sCompact.contains("ebirr") || sCompact.contains("kaafi") || b.contains("ebirr-kaafi") || b.contains("ebirr kaafi") || b.contains("reciept-ebirr-com") || b.contains("/kaafimf/")) {
+            return "ebirr"
+        }
+        return sCompact.ifBlank { "other" }
+    }
+
+    private fun resolveSmsTxRole(body: String, isDepositHint: Boolean = false): String {
+        if (isDepositHint) return "credit"
+        val b = body.lowercase(Locale.US)
+        val isCredit = b.contains("you have received") ||
+            b.contains("has been credited") ||
+            b.contains("deposited") ||
+            b.contains("cashdeposit") ||
+            body.contains("ተልኮልታል") ||
+            body.contains("ተልኮልዎታል") ||
+            body.contains("ገቢ ሆኗል") ||
+            body.contains("ገቢ ተደርጓል") ||
+            (b.contains("received") && b.contains("from"))
+        return if (isCredit) "credit" else "debit"
+    }
+
     private fun buildCandidateDeleteKeys(
         id: String,
         address: String,
         body: String,
         dateMs: Long,
         txnId: String,
-        source: String
+        source: String,
+        bankBrand: String = "",
+        isDeposit: Boolean = false
     ): List<String> {
         val keys = mutableListOf<String>()
         if (id.isNotBlank()) keys.add("id:$id")
-        if (txnId.isNotBlank()) keys.add("tx:$txnId")
+        if (txnId.isNotBlank()) {
+            val brandKey = resolveSmsBrandKey(bankBrand, address, body)
+            val roleKey = resolveSmsTxRole(body, isDeposit)
+            keys.add("tx:$brandKey:$roleKey:$txnId")
+        }
         if (body.isNotBlank()) {
             keys.add("msg:${source}:${body.trim().hashCode()}:${dateMs / 10000L}")
             keys.add("bsec:${address.trim().lowercase()}:${body.trim().hashCode()}:${dateMs / 1000L}")
@@ -543,10 +586,12 @@ object LocalMessageStore {
         body: String,
         dateMs: Long,
         txnId: String,
-        source: String
+        source: String,
+        bankBrand: String = "",
+        isDeposit: Boolean = false
     ): Boolean {
         if (deletedArr.length() == 0) return false
-        val candidates = buildCandidateDeleteKeys(id, address, body, dateMs, txnId, source).toSet()
+        val candidates = buildCandidateDeleteKeys(id, address, body, dateMs, txnId, source, bankBrand, isDeposit).toSet()
         for (i in 0 until deletedArr.length()) {
             val k = deletedArr.optString(i)
             if (k in candidates) return true
@@ -630,7 +675,9 @@ object LocalMessageStore {
         hidden: Boolean = false,
         isSimCbeHidden: Boolean = false,
         forceRead: Boolean = false,
-        allowReply: Boolean = false
+        allowReply: Boolean = false,
+        bankBrand: String = "",
+        isDeposit: Boolean = false
     ): Boolean {
         if (body.isBlank()) return false
         val cleanIncomingIdLower = id.trim().lowercase(Locale.US)
@@ -661,7 +708,7 @@ object LocalMessageStore {
                 JSONArray()
             }
 
-            if (isDeletedLocked(deletedArr, id, address, repairedBody, dateMs, txnId, source)) {
+            if (isDeletedLocked(deletedArr, id, address, repairedBody, dateMs, txnId, source, bankBrand, isDeposit)) {
                 return false
             }
 
@@ -671,14 +718,19 @@ object LocalMessageStore {
                 JSONArray()
             }
 
+            val incomingBrandKey = resolveSmsBrandKey(bankBrand, address, repairedBody)
+            val incomingTxRole = resolveSmsTxRole(repairedBody, isDeposit)
             val cleanTxn = txnId.trim()
             if (cleanTxn.isNotEmpty()) {
                 for (i in 0 until savedArr.length()) {
                     val existing = savedArr.optJSONObject(i) ?: continue
                     val exTxn = existing.optString("txnId", "").trim()
-                    if (exTxn.equals(cleanTxn, ignoreCase = true)) {
+                    val exBody = existing.optString("body", existing.optString("text", ""))
+                    val exAddr = existing.optString("address", existing.optString("sender", ""))
+                    val exBrandKey = resolveSmsBrandKey(existing.optString("bankBrand", ""), exAddr, exBody)
+                    val exTxRole = resolveSmsTxRole(exBody, existing.optBoolean("isDeposit", false))
+                    if (exTxn.equals(cleanTxn, ignoreCase = true) && exBrandKey == incomingBrandKey && exTxRole == incomingTxRole) {
                         var mutated = false
-                        val exBody = existing.optString("body", existing.optString("text", ""))
                         if (Regex("""\(\s*Transfer\s*\)""", RegexOption.IGNORE_CASE).containsMatchIn(exBody) &&
                             !Regex("""\(\s*Transfer\s*\)""", RegexOption.IGNORE_CASE).containsMatchIn(repairedBody)
                         ) {
@@ -751,7 +803,7 @@ object LocalMessageStore {
             }
 
             val dedupeKey = when {
-                cleanTxn.isNotBlank() -> "tx:$source:${cleanTxn.uppercase()}"
+                cleanTxn.isNotBlank() -> "tx:$source:$incomingBrandKey:$incomingTxRole:${cleanTxn.uppercase(Locale.US)}"
                 id.isNotBlank() -> "id:$source:$id"
                 else -> "msg:$source:${address.lowercase()}:${repairedBody.hashCode()}:${dateMs / 10000}"
             }
@@ -809,6 +861,8 @@ object LocalMessageStore {
                 if (simSlot in 1..2) put("simSlot", simSlot)
                 if (subscriptionId > 0) put("subscriptionId", subscriptionId)
                 if (simCarrier.isNotBlank()) put("simCarrier", simCarrier.trim())
+                if (bankBrand.isNotBlank()) put("bankBrand", bankBrand.trim().lowercase(Locale.US))
+                if (isDeposit) put("isDeposit", true)
             }
 
             savedArr.put(obj)
@@ -885,7 +939,16 @@ object LocalMessageStore {
 
                 if (matchId || matchBodyAndTime) {
                     removedAny = true
-                    buildCandidateDeleteKeys(objId, objAddr, objBody, objDate, objTxn, objSource).forEach {
+                    buildCandidateDeleteKeys(
+                        objId,
+                        objAddr,
+                        objBody,
+                        objDate,
+                        objTxn,
+                        objSource,
+                        obj.optString("bankBrand", ""),
+                        obj.optBoolean("isDeposit", false)
+                    ).forEach {
                         deletedArr.put(it)
                     }
                 } else {
@@ -954,7 +1017,16 @@ object LocalMessageStore {
 
                 if (sameSource && sameAddress) {
                     removedAny = true
-                    buildCandidateDeleteKeys(objId, objAddr, objBody, objDate, objTxn, objSource).forEach {
+                    buildCandidateDeleteKeys(
+                        objId,
+                        objAddr,
+                        objBody,
+                        objDate,
+                        objTxn,
+                        objSource,
+                        obj.optString("bankBrand", ""),
+                        obj.optBoolean("isDeposit", false)
+                    ).forEach {
                         deletedArr.put(it)
                     }
                 } else {
@@ -1253,7 +1325,17 @@ object LocalMessageStore {
                 if (body.isEmpty()) continue
                 val dateMs = obj.optLong("date", 0L)
                 val txnId = obj.optString("txnId", "")
-                if (isDeletedLocked(deletedArr, id, address, body, dateMs, txnId, source)) continue
+                if (isDeletedLocked(
+                        deletedArr,
+                        id,
+                        address,
+                        body,
+                        dateMs,
+                        txnId,
+                        source,
+                        obj.optString("bankBrand", ""),
+                        obj.optBoolean("isDeposit", false)
+                    )) continue
                 toMirror.add(obj)
             }
         }
@@ -1897,11 +1979,11 @@ object LocalMessageStore {
     fun isSimCbeBirrMessage(sender: String, body: String): Boolean {
         val s = sender.trim().lowercase(Locale.US)
         val sCompact = s.replace(Regex("[\\s_-]+"), "")
-        if (sCompact.contains("telebirr") || sCompact.contains("ebirr") || sCompact.contains("kaafi") || s == "127" || s == "951" || s == "602") {
-            return false
-        }
         if (sCompact.contains("cbebirr") || s == "cbe" || s == "cbe birr" || s == "cbe-birr" || s == "847") {
             return true
+        }
+        if (sCompact.contains("telebirr") || sCompact.contains("ebirr") || sCompact.contains("kaafi") || s == "127" || s == "951" || s == "602") {
+            return false
         }
         val b = body.lowercase(Locale.US)
         if (b.contains("cbebirr") || b.contains("cbe birr") || b.contains("cbe-birr") || b.contains("cbepay") || body.contains("ሲቢኢ ብር")) {

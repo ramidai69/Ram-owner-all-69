@@ -10,6 +10,7 @@ export interface SmsMessage {
   status: 'delivered' | 'read' | 'pending';
   isBank: boolean;
   bankName?: string;
+  bankBrand?: 'cbebirr' | 'dashen' | 'ebirr';
   destBank?: string;
   transferLabel?: string;
   reason?: string;

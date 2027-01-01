@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { uCalc } from './PngSlice';
 import { useUserProfile, type SavedReceiver } from '../context/UserProfileContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -57,24 +57,28 @@ export function HiddenProfileModal({
   const [newReceiverAccount, setNewReceiverAccount] = useState('');
   const [newReceiverName, setNewReceiverName] = useState('');
 
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+
   useEffect(() => {
     if (visible) {
+      const p = profileRef.current;
       setModalTab('add');
       setAddAmount('');
       setDepositSource('Cash Deposit');
-      setName(profile.name);
-      setAccountName(profile.accountName);
-      setPhoneNumber(profile.phoneNumber);
-      setEmail(profile.email);
-      setBalance(profile.balance);
-      setShadowBalance(profile.shadowBalance);
-      setCurrency(profile.currency);
-      setSavedReceivers(profile.savedReceivers);
-      setRealTransferEnabled(profile.realTransferEnabled === true);
+      setName(p.name);
+      setAccountName(p.accountName);
+      setPhoneNumber(p.phoneNumber);
+      setEmail(p.email);
+      setBalance(p.balance);
+      setShadowBalance(p.shadowBalance);
+      setCurrency(p.currency);
+      setSavedReceivers(p.savedReceivers);
+      setRealTransferEnabled(p.realTransferEnabled === true);
       setNewReceiverAccount('');
       setNewReceiverName('');
     }
-  }, [visible, profile]);
+  }, [visible]);
 
   if (!visible) return null;
 
