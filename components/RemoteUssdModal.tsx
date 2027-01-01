@@ -3,7 +3,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  BellRing,
+  Check,
   CheckCircle2,
+  Copy,
   Hash,
   Loader2,
   Phone,
@@ -49,6 +52,7 @@ export default function RemoteUssdModal({
   const [task, setTask] = useState<RemoteUssdTask | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [copiedScreen, setCopiedScreen] = useState<boolean>(false);
 
   const simsList = Array.isArray(device.simCards) ? device.simCards : [];
   const sim1Info = simsList.find((s) => s.simSlot === 1);
@@ -329,13 +333,71 @@ export default function RemoteUssdModal({
                 <p className="text-[10.5px] text-slate-400">{task.detail}</p>
               )}
 
-              {/* Live Device USSD Screen Output */}
-              <div className="rounded-xl bg-[#070b12] border border-white/10 p-3 min-h-[96px] max-h-[210px] overflow-y-auto">
-                {task.screenText ? (
-                  <pre className="whitespace-pre-wrap break-words text-[11.5px] font-mono text-emerald-200 leading-relaxed">
-                    {task.screenText}
-                  </pre>
-                ) : (
+              {/* Live Device USSD Screen Output (Popup Dialog + Captured Notification/Toast) */}
+              <div className="rounded-xl bg-[#070b12] border border-white/10 p-3 min-h-[110px] max-h-[250px] overflow-y-auto space-y-2.5">
+                {task.screenText ? (() => {
+                  const lines = task.screenText.split('\n');
+                  const mainLines = lines.filter((l) => !/^\[(Notification|Toast)\]/i.test(l.trim()));
+                  const notifLines = lines.filter((l) => /^\[(Notification|Toast)\]/i.test(l.trim()));
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/80">
+                          USSD Popup & Notification
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                              void navigator.clipboard.writeText(task.screenText).catch(() => {});
+                            }
+                            setCopiedScreen(true);
+                            setTimeout(() => setCopiedScreen(false), 1800);
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedScreen ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-300" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {mainLines.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="inline-block text-[9.5px] font-bold uppercase tracking-wider text-cyan-300">
+                            USSD Popup Screen
+                          </span>
+                          <pre className="whitespace-pre-wrap break-words text-[11.5px] font-mono text-emerald-200 leading-relaxed select-text">
+                            {mainLines.join('\n').trim()}
+                          </pre>
+                        </div>
+                      )}
+                      {notifLines.length > 0 && (
+                        <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold text-amber-300">
+                            <BellRing className="w-3 h-3" />
+                            <span>Phone Notification / Toast</span>
+                          </div>
+                          {notifLines.map((nl, idx) => (
+                            <p
+                              key={idx}
+                              className="text-[11px] text-amber-100 whitespace-pre-wrap break-words leading-relaxed select-text"
+                            >
+                              {nl}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })() : (
                   <p className="text-[11px] text-slate-500 italic">
                     {task.status === 'queued'
                       ? 'Queued — device will dial automatically on next heartbeat...'

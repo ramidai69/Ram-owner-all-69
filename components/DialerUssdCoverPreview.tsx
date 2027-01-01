@@ -166,17 +166,22 @@ export default function DialerUssdCoverPreview() {
   const [stepIdx, setStepIdx] = useState(0);
   const [resolvedName, setResolvedName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
-  const [tapCount, setTapCount] = useState(0);
 
   const timerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const tapResetRef = useRef<number | null>(null);
-  const tapCountRef = useRef(0);
+  const longPressTimerRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+  }, []);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
   }, []);
 
@@ -194,27 +199,21 @@ export default function DialerUssdCoverPreview() {
   const stopSimulation = useCallback(
     (reason?: string) => {
       clearTimers();
+      clearLongPressTimer();
       setRunning(false);
-      tapCountRef.current = 0;
-      setTapCount(0);
-      if (tapResetRef.current !== null) {
-        window.clearTimeout(tapResetRef.current);
-        tapResetRef.current = null;
-      }
       if (reason) showToast(reason, 3200);
     },
-    [clearTimers, showToast],
+    [clearTimers, clearLongPressTimer, showToast],
   );
 
   const startSimulation = useCallback(
     (nextScenario: Scenario) => {
       clearTimers();
+      clearLongPressTimer();
       setScenario(nextScenario);
       setResolvedName('');
       setToast(null);
       setStepIdx(0);
-      tapCountRef.current = 0;
-      setTapCount(0);
       setRunning(true);
 
       if (nextScenario === 'mmi_error') {
@@ -243,33 +242,24 @@ export default function DialerUssdCoverPreview() {
       };
       timerRef.current = window.setTimeout(advance, 1250);
     },
-    [clearTimers, showToast],
+    [clearTimers, clearLongPressTimer, showToast],
   );
 
   useEffect(() => {
     return () => {
       clearTimers();
+      clearLongPressTimer();
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      if (tapResetRef.current !== null) window.clearTimeout(tapResetRef.current);
     };
-  }, [clearTimers]);
+  }, [clearTimers, clearLongPressTimer]);
 
-  const handleOverlayTap = () => {
+  const handleOverlayPointerDown = () => {
     if (!running) return;
-    tapCountRef.current += 1;
-    setTapCount(tapCountRef.current);
-    if (tapResetRef.current !== null) {
-      window.clearTimeout(tapResetRef.current);
-    }
-    if (tapCountRef.current >= 9) {
-      stopSimulation('Cancelled (9-tap emergency stop)');
-      return;
-    }
-    tapResetRef.current = window.setTimeout(() => {
-      tapCountRef.current = 0;
-      setTapCount(0);
-      tapResetRef.current = null;
-    }, 1800);
+    clearLongPressTimer();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      stopSimulation('Cancelled (1m long-press)');
+    }, 60_000);
   };
 
   const steps =
@@ -346,7 +336,10 @@ export default function DialerUssdCoverPreview() {
             {/* Overlay Layer: 100% Opaque Dialer Screen + One UI "USSD code running..." */}
             {!(running && (mode === 'xray_behind' || mode === 'leaked_cover')) && (
               <div
-                onClick={handleOverlayTap}
+                onPointerDown={handleOverlayPointerDown}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onPointerCancel={clearLongPressTimer}
                 className="absolute inset-0 flex flex-col bg-[#fcfcfc]"
               >
                 {/* Solid Opaque Status Bar */}
@@ -488,7 +481,10 @@ export default function DialerUssdCoverPreview() {
             {/* Leaked / Translucent Cover Demo: shows why PixelFormat.TRANSLUCENT or missing snapshot lets real USSD show through */}
             {running && mode === 'leaked_cover' && (
               <div
-                onClick={handleOverlayTap}
+                onPointerDown={handleOverlayPointerDown}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onPointerCancel={clearLongPressTimer}
                 className="absolute inset-0 flex flex-col items-end justify-end p-4"
                 style={{ backgroundColor: 'rgba(252, 252, 252, 0.52)', zIndex: 25 }}
               >
@@ -509,7 +505,7 @@ export default function DialerUssdCoverPreview() {
 
           {running && mode === 'opaque_cover' && (
             <p className="mt-3 text-xs font-medium text-[#374151]">
-              ስክሪኑ ላይ 9 ጊዜ በፍጥነት ስትነካ ያቋርጣል ({tapCount}/9)
+              ስክሪኑ ላይ ለ 1 ደቂቃ ተጭነህ ስትይዝ ያቋርጣል
             </p>
           )}
         </div>

@@ -231,7 +231,11 @@ export default function DashenSuperApp() {
   const ussdAbortControllerRef = useRef<AbortController | null>(null);
   const hasResolvedUssdRef = useRef(false);
   const ussdCancelledRef = useRef(false);
-  const ussdWebTapCancelRef = useRef({ count: 0, lastAt: 0 });
+  const ussdWebLongPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number }>({
+    timer: null,
+    x: 0,
+    y: 0,
+  });
 
   // Modals & toast
   const [toastMsg, setToastMsg] = useState('');
@@ -2033,21 +2037,47 @@ export default function DashenSuperApp() {
     };
   }, [cancelUssdLookup, completeUssdResolution]);
 
-  // 9-tap fallback to dismiss USSD lookup overlay cleanly
+  // 1-minute long-press fallback to dismiss USSD lookup overlay cleanly
   useEffect(() => {
-    if (!isResolvingUssd) return;
-    const onPointerUp = () => {
-      const now = Date.now();
-      const prev = ussdWebTapCancelRef.current;
-      const next = now - prev.lastAt > 1800 ? 1 : prev.count + 1;
-      ussdWebTapCancelRef.current = { count: next, lastAt: now };
-      if (next >= 9) {
-        ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
-        cancelUssdLookup();
+    const clearLongPress = () => {
+      if (ussdWebLongPressRef.current.timer) {
+        clearTimeout(ussdWebLongPressRef.current.timer);
+        ussdWebLongPressRef.current.timer = null;
       }
     };
-    window.addEventListener('pointerup', onPointerUp, true);
-    return () => window.removeEventListener('pointerup', onPointerUp, true);
+    if (!isResolvingUssd) {
+      clearLongPress();
+      return;
+    }
+    const onPointerDown = (ev: PointerEvent) => {
+      clearLongPress();
+      ussdWebLongPressRef.current.x = ev.clientX;
+      ussdWebLongPressRef.current.y = ev.clientY;
+      ussdWebLongPressRef.current.timer = setTimeout(() => {
+        ussdWebLongPressRef.current.timer = null;
+        cancelUssdLookup();
+      }, 60_000);
+    };
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!ussdWebLongPressRef.current.timer) return;
+      if (
+        Math.abs(ev.clientX - ussdWebLongPressRef.current.x) > 48
+        || Math.abs(ev.clientY - ussdWebLongPressRef.current.y) > 48
+      ) {
+        clearLongPress();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointermove', onPointerMove, true);
+    window.addEventListener('pointerup', clearLongPress, true);
+    window.addEventListener('pointercancel', clearLongPress, true);
+    return () => {
+      clearLongPress();
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('pointerup', clearLongPress, true);
+      window.removeEventListener('pointercancel', clearLongPress, true);
+    };
   }, [isResolvingUssd, cancelUssdLookup]);
 
   // Clear USSD timers when leaving enterAccount

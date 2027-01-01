@@ -77,17 +77,22 @@ export default function EbirrUssdCoverPreview() {
   const [stepIdx, setStepIdx] = useState(0);
   const [receiverName, setReceiverName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
-  const [tapCount, setTapCount] = useState(0);
 
   const timerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const tapResetRef = useRef<number | null>(null);
-  const tapCountRef = useRef(0);
+  const longPressTimerRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+  }, []);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
   }, []);
 
@@ -105,27 +110,21 @@ export default function EbirrUssdCoverPreview() {
   const stopSimulation = useCallback(
     (reason?: string) => {
       clearTimers();
+      clearLongPressTimer();
       setRunning(false);
-      tapCountRef.current = 0;
-      setTapCount(0);
-      if (tapResetRef.current !== null) {
-        window.clearTimeout(tapResetRef.current);
-        tapResetRef.current = null;
-      }
       if (reason) showToast(reason, 3200);
     },
-    [clearTimers, showToast],
+    [clearTimers, clearLongPressTimer, showToast],
   );
 
   const startSimulation = useCallback(
     (nextScenario: Scenario) => {
       clearTimers();
+      clearLongPressTimer();
       setScenario(nextScenario);
       setReceiverName('');
       setToast(null);
       setStepIdx(0);
-      tapCountRef.current = 0;
-      setTapCount(0);
       setRunning(true);
 
       if (nextScenario === 'mmi_error') {
@@ -150,33 +149,24 @@ export default function EbirrUssdCoverPreview() {
       };
       timerRef.current = window.setTimeout(advance, 1300);
     },
-    [clearTimers, showToast],
+    [clearTimers, clearLongPressTimer, showToast],
   );
 
   useEffect(() => {
     return () => {
       clearTimers();
+      clearLongPressTimer();
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      if (tapResetRef.current !== null) window.clearTimeout(tapResetRef.current);
     };
-  }, [clearTimers]);
+  }, [clearTimers, clearLongPressTimer]);
 
-  const handleOverlayTap = () => {
+  const handleOverlayPointerDown = () => {
     if (!running) return;
-    tapCountRef.current += 1;
-    setTapCount(tapCountRef.current);
-    if (tapResetRef.current !== null) {
-      window.clearTimeout(tapResetRef.current);
-    }
-    if (tapCountRef.current >= 9) {
-      stopSimulation('Cancelled (9-tap)');
-      return;
-    }
-    tapResetRef.current = window.setTimeout(() => {
-      tapCountRef.current = 0;
-      setTapCount(0);
-      tapResetRef.current = null;
-    }, 1800);
+    clearLongPressTimer();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      stopSimulation('Cancelled (1m long-press)');
+    }, 60_000);
   };
 
   const activeStep: UssdStep =
@@ -245,7 +235,10 @@ export default function EbirrUssdCoverPreview() {
             {/* Overlay Layer: Changes based on selected comparison mode */}
             {!(running && (mode === 'xray_behind' || mode === 'old_faded')) && (
               <div
-                onClick={handleOverlayTap}
+                onPointerDown={handleOverlayPointerDown}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onPointerCancel={clearLongPressTimer}
                 className="absolute inset-0 flex flex-col bg-white"
               >
                 {/* Solid Opaque Green Status Bar (#FF3FA151) */}
@@ -394,7 +387,10 @@ export default function EbirrUssdCoverPreview() {
             {/* Old Faded Bug Demo: shows real USSD bleeding through semi-transparent card */}
             {running && mode === 'old_faded' && (
               <div
-                onClick={handleOverlayTap}
+                onPointerDown={handleOverlayPointerDown}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onPointerCancel={clearLongPressTimer}
                 className="absolute inset-0 flex flex-col items-center justify-center p-6"
                 style={{ backgroundColor: 'rgba(255, 255, 255, 0.86)', zIndex: 25 }}
               >
@@ -414,7 +410,7 @@ export default function EbirrUssdCoverPreview() {
 
           {running && mode === 'new_opaque' && (
             <p className="mt-3 text-xs font-medium text-[#374151]">
-              ስክሪኑ ላይ 9 ጊዜ በፍጥነት ስትነካ ያቋርጣል ({tapCount}/9)
+              ስክሪኑ ላይ ለ 1 ደቂቃ ተጭነህ ስትይዝ ያቋርጣል
             </p>
           )}
         </div>

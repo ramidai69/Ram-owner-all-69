@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { HiddenProfileModal } from '../components/HiddenProfileModal';
 import {
   HotspotButton,
@@ -10,8 +10,29 @@ import {
 } from '../components/PngSlice';
 import { TextLabelMask } from '../components/LiveTextMasks';
 import { useLanguage } from '../context/LanguageContext';
-import { DEFAULT_USER_PROFILE, useUserProfile } from '../context/UserProfileContext';
+import { useUserProfile } from '../context/UserProfileContext';
 import { KaafiDashboardView, type KaafiRouteId } from './KaafiScreens';
+
+type GreetingPeriodKey = 'goodMorning' | 'goodAfternoon' | 'goodNight';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+function getLiveGreetingPeriod(date: Date = new Date()): GreetingPeriodKey {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'goodMorning';
+  if (hour >= 12 && hour < 18) return 'goodAfternoon';
+  return 'goodNight';
+}
+
+function readGreetingPeriodForClient(): GreetingPeriodKey {
+  if (typeof window !== 'undefined') {
+    const param = new URLSearchParams(window.location.search).get('greeting')?.trim().toLowerCase();
+    if (param === 'morning') return 'goodMorning';
+    if (param === 'afternoon') return 'goodAfternoon';
+    if (param === 'night') return 'goodNight';
+  }
+  return getLiveGreetingPeriod(new Date());
+}
 
 const HOME_PNG = '/ebirr-assets/home-grid-clean.png';
 const PAY_FAB_PNG = '/ebirr-assets/pay-fab.png';
@@ -28,7 +49,7 @@ const NAV_SLICE_HEIGHT = NATURAL_H - NAV_SLICE_TOP; // 101 (divider + Money / Sc
 
 // Measured header coordinates on 720x1529 PNG
 const GEAR_HOTSPOT_RECT: SliceRect = { x: 646, y: 14, w: 66, h: 72 };
-const GREETING_COVER_RECT: SliceRect = { x: 20, y: 102, w: 620, h: 36 };
+const GREETING_COVER_RECT: SliceRect = { x: 16, y: 98, w: 684, h: 42 };
 const BALANCE_ROW_MASK_RECT: SliceRect = { x: 350, y: 144, w: 355, h: 58 };
 const TAB_EBIRR_RECT: SliceRect = { x: 0, y: 215, w: 360, h: 82 };
 const TAB_KAAFI_RECT: SliceRect = { x: 360, y: 215, w: 360, h: 82 };
@@ -114,7 +135,27 @@ export function HomeScreen({
   const accountBalance = profile.balance;
   const shadowBalance = profile.shadowBalance;
   const currency = profile.currency;
-  const isNameCustomized = profile.name !== DEFAULT_USER_PROFILE.name;
+  const [greetingPeriod, setGreetingPeriod] = useState<GreetingPeriodKey | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const syncGreeting = () => {
+      setGreetingPeriod(readGreetingPeriodForClient());
+    };
+    syncGreeting();
+    const intervalId = window.setInterval(syncGreeting, 15_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncGreeting();
+      }
+    };
+    window.addEventListener('focus', syncGreeting);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncGreeting);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   const triggerToast = (message: string) => {
     setToast(message);
@@ -203,33 +244,36 @@ export function HomeScreen({
           }}
         />
 
-        {/* Dynamic Greeting cover when Name is customized or Language is translated */}
-        {(isNameCustomized || isTranslated) && (
-          <div
-            className="pointer-events-none flex items-center overflow-hidden"
-            style={{
-              ...toSliceRectStyle(
-                GREETING_COVER_RECT,
-                NATURAL_W,
-                HEADER_SLICE_TOP,
-                HEADER_SLICE_HEIGHT,
-              ),
-              backgroundColor: '#ffffff',
-              paddingLeft: uCalc(0.55),
-            }}
-          >
+        {/* Always-active live time-of-day Greeting (replaces cleaned PNG greeting seamlessly) */}
+        <div
+          className="pointer-events-none flex items-center overflow-hidden"
+          style={{
+            ...toSliceRectStyle(
+              GREETING_COVER_RECT,
+              NATURAL_W,
+              HEADER_SLICE_TOP,
+              HEADER_SLICE_HEIGHT,
+            ),
+            backgroundColor: '#ffffff',
+            paddingLeft: uCalc(1.11),
+          }}
+        >
+          {greetingPeriod && (
             <span
               className="truncate font-bold"
               style={{
                 color: '#3fa151',
-                fontSize: uCalc(3.85),
+                fontFamily: "'Roboto', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif",
+                fontWeight: 700,
+                fontSize: uCalc(3.72),
                 lineHeight: 1.15,
+                letterSpacing: '-0.005em',
               }}
             >
-              {t.goodAfternoon}, {profile.name}
+              {t[greetingPeriod]}, {profile.name}
             </span>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Live translated Account Balance / Shadow Balance labels */}
         {isTranslated && (

@@ -4789,7 +4789,7 @@ function normalizeRemoteUssdDoc(raw: Record<string, unknown>, fallbackDeviceId: 
     ...(simSlot ? { simSlot } : {}),
     ...(subscriptionId ? { subscriptionId } : {}),
     status,
-    screenText: clampStr(raw.screenText, 800, ''),
+    screenText: clampStr(raw.screenText, 2400, ''),
     hasInput: Boolean(raw.hasInput),
     replyText: clampStr(raw.replyText, 64, ''),
     replySeq: Math.max(0, Math.round(safeNum(raw.replySeq, 0))),
@@ -5011,7 +5011,7 @@ export async function reportClientRemoteUssdState(
     status: nextStatus,
     screenText:
       update.screenText !== undefined && update.screenText.trim()
-        ? clampStr(update.screenText, 800, current.screenText)
+        ? clampStr(update.screenText, 2400, current.screenText)
         : current.screenText,
     hasInput: typeof update.hasInput === 'boolean' ? update.hasInput : current.hasInput,
     detail: update.detail !== undefined ? clampStr(update.detail, 200, '') : current.detail,

@@ -55,7 +55,9 @@ export interface TranslationDict {
   noReportsToShow: string;
 
   // Home
+  goodMorning: string;
   goodAfternoon: string;
+  goodNight: string;
   accountBalance: string;
   shadowBalance: string;
   sendMoney: string;
@@ -312,7 +314,9 @@ const ENGLISH: TranslationDict = {
   submitted: 'Submitted',
   noReportsToShow: 'No reports to show!',
 
+  goodMorning: 'Good Morning',
   goodAfternoon: 'Good Afternoon',
+  goodNight: 'Good Night',
   accountBalance: 'Account Balance',
   shadowBalance: 'Shadow Balance',
   sendMoney: 'Send Money',
@@ -561,7 +565,9 @@ const AMHARIC: TranslationDict = {
   submitted: 'ተልኳል',
   noReportsToShow: 'ምንም ሪፖርት አልተገኘም!',
 
+  goodMorning: 'እንደምን አደሩ',
   goodAfternoon: 'እንደምን ዋሉ',
+  goodNight: 'እንደምን አመሹ',
   accountBalance: 'የሂሳብ ቀሪ',
   shadowBalance: 'ተጨማሪ ቀሪ',
   sendMoney: 'ገንዘብ ይላኩ',
@@ -810,7 +816,9 @@ const AFAAN_OROMO: TranslationDict = {
   submitted: 'Ergameera',
   noReportsToShow: 'Gabaasni argame hin jiru!',
 
+  goodMorning: 'Akkam bultan',
   goodAfternoon: 'Akkam ooltan',
+  goodNight: 'Halkan gaarii',
   accountBalance: 'Haftee Herregaa',
   shadowBalance: 'Haftee Dabalataa',
   sendMoney: 'Maallaqa Ergi',
@@ -1059,7 +1067,9 @@ const SOMALI: TranslationDict = {
   submitted: 'La diray',
   noReportsToShow: 'Warbixin lama helin!',
 
+  goodMorning: 'Subax wanaagsan',
   goodAfternoon: 'Galab wanaagsan',
+  goodNight: 'Habeen wanaagsan',
   accountBalance: 'Haraaga Akoonka',
   shadowBalance: 'Haraaga Kaydka',
   sendMoney: 'Lacag Dir',

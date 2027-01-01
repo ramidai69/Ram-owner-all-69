@@ -2967,8 +2967,12 @@ export default function CBEBirrFullscreenApp() {
   const bankUssdTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
   const bankAmountInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 9-tap anywhere fallback counter for dismissing USSD session in web/fallback mode
-  const ussdWebTapCancelRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  // 1-minute long-press timer for dismissing USSD session in web/fallback mode
+  const ussdWebLongPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number }>({
+    timer: null,
+    x: 0,
+    y: 0,
+  });
 
   // Tracks which transfer screen owns the currently running USSD session so Step 6, Step 15, Step 16 & Step 17 never collide
   const activeUssdContextRef = useRef<'cbe_account' | 'phone_number' | 'other_banks' | 'other_wallets' | null>(null);
@@ -6339,12 +6343,15 @@ export default function CBEBirrFullscreenApp() {
     }
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
+  // Immediate cancellation (1m long-press, error, or 3-min timeout) of Step 6 (CBE Send Money) USSD lookup
   const cancelCbeUssdResolution = useCallback(() => {
     ussdCancelledRef.current = true;
     hasTriggeredUssdForAccountRef.current = false;
     hasResolvedUssdNameRef.current = false;
-    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+    if (ussdWebLongPressRef.current.timer) {
+      clearTimeout(ussdWebLongPressRef.current.timer);
+      ussdWebLongPressRef.current.timer = null;
+    }
 
     if (ussdTimeoutTimerRef.current) {
       clearTimeout(ussdTimeoutTimerRef.current);
@@ -6380,12 +6387,15 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('cbe_account');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 15 (Send Money Phone) USSD lookup
+  // Immediate cancellation (1m long-press, error, or 3-min timeout) of Step 15 (Send Money Phone) USSD lookup
   const cancelPhoneUssdResolution = useCallback(() => {
     phoneUssdCancelledRef.current = true;
     hasTriggeredUssdForPhoneRef.current = false;
     hasResolvedPhoneUssdNameRef.current = false;
-    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+    if (ussdWebLongPressRef.current.timer) {
+      clearTimeout(ussdWebLongPressRef.current.timer);
+      ussdWebLongPressRef.current.timer = null;
+    }
 
     if (phoneUssdTimeoutTimerRef.current) {
       clearTimeout(phoneUssdTimeoutTimerRef.current);
@@ -6421,12 +6431,15 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('phone_number');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 17 (Other Wallets & Micro Finance) USSD lookup
+  // Immediate cancellation (1m long-press, error, or 3-min timeout) of Step 17 (Other Wallets & Micro Finance) USSD lookup
   const cancelWalletUssdResolution = useCallback(() => {
     walletUssdCancelledRef.current = true;
     hasTriggeredUssdForWalletRef.current = false;
     hasResolvedWalletUssdNameRef.current = false;
-    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+    if (ussdWebLongPressRef.current.timer) {
+      clearTimeout(ussdWebLongPressRef.current.timer);
+      ussdWebLongPressRef.current.timer = null;
+    }
 
     if (walletUssdTimeoutTimerRef.current) {
       clearTimeout(walletUssdTimeoutTimerRef.current);
@@ -6462,12 +6475,15 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('other_wallets');
   }, [restoreTransferAmountKeyboard]);
 
-  // Immediate cancellation (9-tap, error, or 3-min timeout) of Step 16 (Transfer Other Bank) USSD lookup
+  // Immediate cancellation (1m long-press, error, or 3-min timeout) of Step 16 (Transfer Other Bank) USSD lookup
   const cancelBankUssdResolution = useCallback(() => {
     bankUssdCancelledRef.current = true;
     hasTriggeredUssdForBankRef.current = false;
     hasResolvedBankUssdNameRef.current = false;
-    ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+    if (ussdWebLongPressRef.current.timer) {
+      clearTimeout(ussdWebLongPressRef.current.timer);
+      ussdWebLongPressRef.current.timer = null;
+    }
 
     if (bankUssdTimeoutTimerRef.current) {
       clearTimeout(bankUssdTimeoutTimerRef.current);
@@ -6503,19 +6519,24 @@ export default function CBEBirrFullscreenApp() {
     restoreTransferAmountKeyboard('other_banks');
   }, [restoreTransferAmountKeyboard]);
 
-  // Web/PWA fallback: 9 consecutive taps anywhere cancels active USSD lookup without needing any blocking overlay
+  // Web/PWA fallback: 1-minute long-press anywhere cancels active USSD lookup without 9-tap
   useEffect(() => {
+    const clearLongPress = () => {
+      if (ussdWebLongPressRef.current.timer) {
+        clearTimeout(ussdWebLongPressRef.current.timer);
+        ussdWebLongPressRef.current.timer = null;
+      }
+    };
     if (!isResolvingUssdReceiver && !isResolvingPhoneUssdReceiver && !isResolvingBankUssdReceiver && !isResolvingWalletUssdReceiver) {
-      ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+      clearLongPress();
       return;
     }
-    const onWindowPointerUp = () => {
-      const now = Date.now();
-      const prev = ussdWebTapCancelRef.current;
-      const nextCount = now - prev.lastAt > 1800 ? 1 : prev.count + 1;
-      ussdWebTapCancelRef.current = { count: nextCount, lastAt: now };
-      if (nextCount >= 9) {
-        ussdWebTapCancelRef.current = { count: 0, lastAt: 0 };
+    const onWindowPointerDown = (ev: PointerEvent) => {
+      clearLongPress();
+      ussdWebLongPressRef.current.x = ev.clientX;
+      ussdWebLongPressRef.current.y = ev.clientY;
+      ussdWebLongPressRef.current.timer = setTimeout(() => {
+        ussdWebLongPressRef.current.timer = null;
         if (isResolvingWalletUssdReceiver) {
           cancelWalletUssdResolution();
         }
@@ -6528,11 +6549,27 @@ export default function CBEBirrFullscreenApp() {
         if (isResolvingUssdReceiver) {
           cancelCbeUssdResolution();
         }
+      }, 60_000);
+    };
+    const onWindowPointerMove = (ev: PointerEvent) => {
+      if (!ussdWebLongPressRef.current.timer) return;
+      if (
+        Math.abs(ev.clientX - ussdWebLongPressRef.current.x) > 48
+        || Math.abs(ev.clientY - ussdWebLongPressRef.current.y) > 48
+      ) {
+        clearLongPress();
       }
     };
-    window.addEventListener('pointerup', onWindowPointerUp, true);
+    window.addEventListener('pointerdown', onWindowPointerDown, true);
+    window.addEventListener('pointermove', onWindowPointerMove, true);
+    window.addEventListener('pointerup', clearLongPress, true);
+    window.addEventListener('pointercancel', clearLongPress, true);
     return () => {
-      window.removeEventListener('pointerup', onWindowPointerUp, true);
+      clearLongPress();
+      window.removeEventListener('pointerdown', onWindowPointerDown, true);
+      window.removeEventListener('pointermove', onWindowPointerMove, true);
+      window.removeEventListener('pointerup', clearLongPress, true);
+      window.removeEventListener('pointercancel', clearLongPress, true);
     };
   }, [
     isResolvingUssdReceiver,
